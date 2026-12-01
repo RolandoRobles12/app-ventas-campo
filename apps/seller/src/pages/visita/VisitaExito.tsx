@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '../../session';
 import { useUbicacion } from '../../ubicacion';
@@ -7,6 +7,8 @@ import { agruparRuta, siguienteParada, textoDistancia } from '../../ruta';
 import { etiquetaDia } from '../../fechas';
 import { resultadoUI } from '../../resultados';
 import { IconCheck, IconInfo, IconReloj, IconSiguiente } from '../../icons';
+import { TAREAS_EN_VISITA, llegoHacePoco, useOpinion } from '../../opiniones';
+import { PreguntaEsfuerzo } from '../../components/Opiniones';
 
 interface Estado {
   nombre: string;
@@ -21,6 +23,10 @@ interface Estado {
   reagendarPara?: string | null;
   // Visita de práctica del onboarding: no se guardó nada.
   practica?: boolean;
+  // Para la pregunta de qué tan fácil fue (ver opiniones.tsx).
+  prospectoId?: string | null;
+  nuevo?: boolean;
+  tuvoBloqueo?: boolean;
 }
 
 // Después de guardar, el siguiente paso natural es ir a la próxima parada:
@@ -28,7 +34,8 @@ interface Estado {
 // regresar a la lista y buscarla.
 export function VisitaExito() {
   const navigate = useNavigate();
-  const { state } = useLocation();
+  const { state, key } = useLocation();
+  const opinion = useOpinion();
   const { vendedor } = useSession();
   const { posicion } = useUbicacion();
   const cambios = useCambiosDeRuta();
@@ -40,6 +47,17 @@ export function VisitaExito() {
     return siguienteParada(agruparRuta(rutaEnCache(vendedor.id) ?? [], posicion)) ?? null;
     // `cambios` recalcula cuando la marca local de esta visita ya se guardó.
   }, [vendedor, posicion, cambios]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Terminó de registrar: si toca, se le pregunta qué tan fácil fue (la
+  // visita o, si llegó con "Cómo llegar", llegar al negocio).
+  useEffect(() => {
+    if (s.practica || !state) return;
+    opinion.terminoTarea(
+      [s.nuevo ? 'negocio_nuevo' : 'visita', ...(llegoHacePoco(s.prospectoId) ? ['llegar' as const] : [])],
+      { tuvoBloqueo: s.tuvoBloqueo, sinSenal: s.pendiente },
+    );
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const preguntaAqui = !!opinion.pregunta && TAREAS_EN_VISITA.includes(opinion.pregunta.tarea);
 
   return (
     <div style={{ maxWidth: 620, margin: '0 auto', padding: '40px 20px 28px', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center' }}>
@@ -98,6 +116,8 @@ export function VisitaExito() {
           <div style={{ fontWeight: 800, color: '#15703f', marginTop: 8 }}>¡Ya estás listo para las de verdad! 💪</div>
         </div>
       )}
+
+      {preguntaAqui && <PreguntaEsfuerzo />}
 
       {s.practica ? null : siguiente ? (
         <section className="card aparecer" style={{ marginTop: 26, width: '100%', padding: 18, textAlign: 'left' }}>

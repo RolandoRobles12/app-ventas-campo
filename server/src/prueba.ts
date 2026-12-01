@@ -51,7 +51,7 @@ export async function crearVendedorPrueba(datos: { email: string; nombre: string
 export async function borrarVendedorPrueba(vendedorId: string): Promise<Record<string, number>> {
   const conteo: Record<string, number> = {};
   conteo.grabaciones = await borrarGrabacionesDe(vendedorId);
-  for (const col of ['visitas', 'prospectos', 'llamadas', 'ubicaciones', 'pushTokens', 'solicitudesLigadas', 'interacciones']) {
+  for (const col of ['visitas', 'prospectos', 'llamadas', 'ubicaciones', 'pushTokens', 'solicitudesLigadas', 'interacciones', 'reportes', 'calificaciones', 'esfuerzo']) {
     const snap = await db.collection(col).where('vendedorId', '==', vendedorId).select().get();
     for (const lote of chunkArray(snap.docs, 400)) {
       const batch = db.batch();
@@ -65,9 +65,11 @@ export async function borrarVendedorPrueba(vendedorId: string): Promise<Record<s
     const quedan = (z.get('vendedorIds') as string[]).filter((id) => id !== vendedorId);
     if (quedan.length) await z.ref.update({ vendedorIds: quedan }); else await z.ref.delete();
   }
-  // Fotos de sus visitas (mejor esfuerzo: si Storage no responde, se quedan).
+  await db.collection('opinionEstado').doc(vendedorId).delete();
+  // Fotos de sus visitas y notas de voz (mejor esfuerzo: si Storage no responde, se quedan).
   try {
     await bucket().deleteFiles({ prefix: `visitas/${vendedorId}/` });
+    await bucket().deleteFiles({ prefix: `opiniones/${vendedorId}/` });
   } catch (err) {
     console.warn('No se pudieron borrar las fotos de prueba:', (err as Error).message);
   }

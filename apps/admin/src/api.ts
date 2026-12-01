@@ -229,6 +229,46 @@ export interface GrabacionDetalle extends Grabacion {
   lista: { seq: number; inicio: number; fin: number; bytes: number; toques: number; rabia: number; errores: number; pantallas: string[] }[];
 }
 
+// ——— Opiniones de los vendedores ———
+export interface VendedorOpinion { id: string; nombre: string; iniciales: string; color: string; lider: string | null }
+export type EstadoReporte = 'nuevo' | 'visto' | 'en_proceso' | 'resuelto';
+export interface Reporte {
+  id: string; tipo: 'problema' | 'idea'; texto: string | null; audioPath: string | null;
+  pantalla: string | null; origen: 'menu' | 'frustracion'; estado: EstadoReporte; nota: string | null;
+  sesionId: string | null; grabada: boolean; dispositivo: string | null; enLinea: boolean; createdAt: string;
+  vendedor: VendedorOpinion;
+}
+export interface ResumenEstrellas { respuestas: number; promedio: number | null; distribucion: number[] }
+export interface CalificacionesResponse {
+  periodo: string; hoy: string; diasDelMes: number;
+  promedio: number | null; distribucion: number[];
+  anterior: ResumenEstrellas & { periodo: string };
+  // Vendedores activos del filtro (los que deberían contestar).
+  activos: number;
+  respuestas: { vendedor: VendedorOpinion; estrellas: number; comentario: string | null; audioPath: string | null; fecha: string }[];
+  faltan: VendedorOpinion[];
+}
+export interface EsfuerzoTarea {
+  tarea: string; titulo: string; respuestas: number; omitidas: number; promedio: number | null;
+  pctFacil: number | null; pctDificil: number | null;
+  motivos: { motivo: string; etiqueta: string; veces: number }[];
+  conBloqueo: { respuestas: number; promedio: number | null };
+  semanas: { semana: string; respuestas: number; promedio: number | null }[];
+}
+export interface EsfuerzoResponse {
+  tareas: EsfuerzoTarea[];
+  comentarios: { tarea: string; titulo: string; puntaje: number; comentario: string; fecha: string; vendedor: VendedorOpinion }[];
+  truncado: boolean;
+}
+
+// Nota de voz de un reporte o calificación, como URL local para <audio>.
+export async function audioOpinion(path: string): Promise<string> {
+  const token = await getIdToken();
+  const res = await fetch(`/api/opiniones/audio?path=${encodeURIComponent(path)}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) throw new Error(res.status === 404 ? 'La nota de voz ya no existe.' : 'No se pudo cargar la nota de voz.');
+  return URL.createObjectURL(await res.blob());
+}
+
 // Un fragmento de grabación tal cual se subió (gzip): se descomprime aquí.
 async function reqFragmento(sesionId: string, seq: number): Promise<unknown[]> {
   const token = await getIdToken();
@@ -344,5 +384,11 @@ export const api = {
   borrarGrabacion: (sesionId: string) => req<void>(`/grabaciones/${encodeURIComponent(sesionId)}`, { method: 'DELETE' }),
   grabarVendedor: (vendedorId: string, dias: number) =>
     req<{ grabarHasta: string | null }>(`/grabaciones/vendedor/${vendedorId}`, { method: 'PUT', body: JSON.stringify({ dias }) }),
+  reportes: (f: Filtro) => req<{ items: Reporte[]; porEstado: Record<string, number>; truncado: boolean }>(`/opiniones/reportes${qs({ ...f })}`),
+  cambiarReporte: (id: string, data: { estado?: EstadoReporte; nota?: string }) =>
+    req<void>(`/opiniones/reportes/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  calificaciones: (f: { periodo: string; productoIds?: string[]; vendedorIds?: string[] }) =>
+    req<CalificacionesResponse>(`/opiniones/calificaciones${qs(f)}`),
+  esfuerzo: (f: Filtro) => req<EsfuerzoResponse>(`/opiniones/esfuerzo${qs({ ...f })}`),
   historialNegocio: (negocioId: string) => req<HistorialNegocio>(`/visitas/negocio/${encodeURIComponent(negocioId)}`),
 };

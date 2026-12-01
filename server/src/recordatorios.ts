@@ -2,6 +2,7 @@ import { getMessaging } from 'firebase-admin/messaging';
 import { db, Timestamp } from './db.js';
 import { MX_TZ, hoyMx } from './fechas.js';
 import { COLECCION_TOKENS } from './routes/notificaciones.js';
+import { diasDelMes, periodoDe } from './opiniones.js';
 
 // Recordatorios de citas por notificación (los manda una función programada
 // cada 5 minutos, ver functions/src/index.ts):
@@ -114,4 +115,34 @@ export async function enviarRecordatorios(ahora = new Date()): Promise<{ resumen
     avisos++;
   }
   return { resumenes, avisos };
+}
+
+// Calificación del mes ("¿Qué te parece la app?"): a quien no la ha
+// contestado se le manda un aviso a la tablet en los últimos días del mes
+// (a 4 días y al penúltimo día). Una función programada lo revisa a diario.
+export async function enviarRecordatorioCalificacion(): Promise<number> {
+  const hoy = hoyMx();
+  const periodo = periodoDe(hoy);
+  const dia = Number(hoy.slice(8, 10));
+  const ultimo = diasDelMes(periodo);
+  if (dia !== ultimo - 4 && dia !== ultimo - 1) return 0;
+  const [vendedores, contestadas] = await Promise.all([
+    db.collection('vendedores').get(),
+    db.collection('calificaciones').where('periodo', '==', periodo).select('vendedorId').get(),
+  ]);
+  const ya = new Set(contestadas.docs.map((d) => d.get('vendedorId') as string));
+  let enviados = 0;
+  for (const v of vendedores.docs) {
+    const d = v.data();
+    if (d.estado === 'Baja' || d.prueba === true || ya.has(v.id)) continue;
+    if (!(await marcar(`${hoy}_${v.id}_calificacion`))) continue;
+    const quedan = ultimo - dia + 1;
+    const n = await enviar(v.id, {
+      titulo: '¿Qué te parece la app?',
+      texto: `Califícala con un toque. ${quedan === 2 ? 'Quedan 2 días' : `Quedan ${quedan} días`} para darnos tu calificación de este mes.`,
+      url: '/?calificar=1', etiqueta: `calificacion-${periodo}`,
+    });
+    if (n) enviados++;
+  }
+  return enviados;
 }

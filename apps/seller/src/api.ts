@@ -171,6 +171,13 @@ export const api = {
     req<{ id: string }>('/llamadas', { method: 'POST', body: JSON.stringify(data) }),
   marcarOnboarding: () => req<void>('/auth/onboarding', { method: 'POST' }),
   marcarNovedades: (version: string) => req<void>('/auth/novedades', { method: 'POST', body: JSON.stringify({ version }) }),
+  // Opiniones (ver opiniones.tsx): lo que se manda pasa antes por la cola de la tablet.
+  opinionEstado: (vendedorId: string) => req<{
+    esfuerzo: Record<string, number>; ultimoEsfuerzoDia: string | null;
+    calificacion: { periodo: string; contestada: boolean; posposiciones: number; ultimaPosposicion: number | null };
+  }>(`/opiniones/estado/${vendedorId}`),
+  enviarOpinion: (ruta: string, body: Record<string, unknown>) =>
+    req<unknown>(`/opiniones${ruta}`, { method: 'POST', body: JSON.stringify(body) }),
   registrarUbicacion: (data: { vendedorId: string; lat: number; lng: number; accuracy?: number; capturadoEn?: number }) =>
     req<{ ok: boolean }>('/ubicaciones', { method: 'POST', body: JSON.stringify(data) }),
 };

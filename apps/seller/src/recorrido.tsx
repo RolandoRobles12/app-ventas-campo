@@ -15,6 +15,8 @@ interface RecorridoState {
   verNovedades: () => void;
   iniciarRecorrido: () => void;
   practicar: () => void;
+  // Bienvenida, novedades o el recorrido guiado en pantalla.
+  modalAbierto: boolean;
 }
 
 const RecorridoContext = createContext<RecorridoState | null>(null);
@@ -89,7 +91,7 @@ export function RecorridoProvider({ vendedor, children }: { vendedor: Vendedor; 
   const terminarRecorrido = useCallback(() => setRecorrido(false), []);
 
   return (
-    <RecorridoContext.Provider value={{ verBienvenida: () => setBienvenida(true), verNovedades: () => setNovedades(true), iniciarRecorrido, practicar }}>
+    <RecorridoContext.Provider value={{ verBienvenida: () => setBienvenida(true), verNovedades: () => setNovedades(true), iniciarRecorrido, practicar, modalAbierto: bienvenida || novedades || recorrido }}>
       {children}
       {bienvenida && (
         <Bienvenida

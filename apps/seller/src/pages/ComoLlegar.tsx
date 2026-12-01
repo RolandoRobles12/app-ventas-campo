@@ -7,6 +7,7 @@ import { useUbicacion } from '../ubicacion';
 import { rutaEnCache } from '../offline';
 import { comoLlegarUrl, distanciaMetros, textoDistancia, type Posicion } from '../ruta';
 import { IconAtras, IconCheck, IconPin } from '../icons';
+import { marcarLlegada } from '../opiniones';
 
 type Modo = 'WALKING' | 'DRIVING';
 
@@ -59,6 +60,10 @@ export function ComoLlegar() {
     return () => navigator.geolocation.clearWatch(w);
   }, []);
   useEffect(() => { if (!pos && posicionApp) setPos(posicionApp); }, [posicionApp, pos]);
+  // Llegó con la app: la visita que registre después puede preguntar qué
+  // tan fácil fue llegar (ver opiniones.tsx).
+  const llegoAqui = !!(prospecto && pos && destino && distanciaMetros(pos, destino) <= LLEGASTE_M);
+  useEffect(() => { if (llegoAqui && prospecto) marcarLlegada(prospecto.id); }, [llegoAqui]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let cancelado = false;
