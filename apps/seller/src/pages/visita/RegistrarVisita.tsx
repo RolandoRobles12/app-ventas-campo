@@ -125,8 +125,13 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
   // Medición de uso: cada vez que se abre el registro es un intento; sus
   // pasos (resultado, foto, guardar) forman el embudo de "Uso de la app".
   const [intentoId] = useState(nuevoId);
-  const paso = (nombre: string, datos: Record<string, string | number | boolean | undefined> = {}) =>
+  // Si "Guardar visita" no guardó antes (lejos, sin GPS…): la pregunta de
+  // qué tan fácil fue lo lleva marcado (ver opiniones.tsx).
+  const tuvoBloqueo = useRef(false);
+  const paso = (nombre: string, datos: Record<string, string | number | boolean | undefined> = {}) => {
+    if (nombre === 'visita_bloqueada') tuvoBloqueo.current = true;
     track(nombre, { intento: intentoId, ...(practica ? { practica: true } : {}), ...datos });
+  };
   useEffect(() => { paso('visita_abierta', { tipo: nueva ? 'nuevo' : 'ruta' }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!vendedor) return null;
@@ -241,7 +246,7 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
           ? { estado: 'por_visitar', fechaPlan: reagendarPara, reagendado: true }
           : { estado: 'visitado' });
       }
-      navigate('/visita/exito', { replace: true, state: { nombre: nombreNegocio, resultado, fotos: fotos.length, pendiente, duplicado, solicitud: estadoSolicitud, reagendarPara: resultado === REAGENDA ? reagendarPara : null } });
+      navigate('/visita/exito', { replace: true, state: { nombre: nombreNegocio, resultado, fotos: fotos.length, pendiente, duplicado, solicitud: estadoSolicitud, reagendarPara: resultado === REAGENDA ? reagendarPara : null, prospectoId: nueva ? null : prospecto!.id, nuevo: nueva, tuvoBloqueo: tuvoBloqueo.current } });
     };
 
     // Sin señal, la visita no se pierde: queda en la tablet (IndexedDB) y

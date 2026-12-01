@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import { AuthProvider, RequireAuth } from '@aviva/ui';
 import { SessionProvider, useSession } from './session';
@@ -14,7 +14,8 @@ import { BottomNav } from './components/BottomNav';
 import { LocationGate } from './components/LocationGate';
 import { UbicacionProvider } from './ubicacion';
 import { OfflineSync } from './offline';
-import { RecorridoProvider } from './recorrido';
+import { RecorridoProvider, useRecorrido } from './recorrido';
+import { OpinionProvider } from './opiniones';
 import { iniciarAnalitica, MedicionPantallas } from './analitica';
 import { iniciarGrabacion } from './grabacion';
 import type { Vendedor } from './api';
@@ -29,6 +30,13 @@ function Medicion({ vendedor }: { vendedor: Vendedor }) {
   useLayoutEffect(() => iniciarAnalitica(vendedor.id), [vendedor.id]);
   useEffect(() => iniciarGrabacion(vendedor), [vendedor.id]); // eslint-disable-line react-hooks/exhaustive-deps
   return <MedicionPantallas />;
+}
+
+// Opiniones van dentro del onboarding: no se piden mientras está abierta la
+// bienvenida, las novedades o el recorrido guiado.
+function Opiniones({ vendedor, children }: { vendedor: Vendedor; children: ReactNode }) {
+  const { modalAbierto } = useRecorrido();
+  return <OpinionProvider vendedor={vendedor} modalAbierto={modalAbierto}>{children}</OpinionProvider>;
 }
 
 function AppShellConSesion() {
@@ -52,6 +60,7 @@ function AppShellConSesion() {
         <UbicacionProvider vendedorId={vendedor.id}>
           <OfflineSync />
           <RecorridoProvider vendedor={vendedor}>
+            <Opiniones vendedor={vendedor}>
             <div style={{ flex: 1, overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}>
               <Routes>
                 <Route path="/" element={<Hoy />} />
@@ -66,6 +75,7 @@ function AppShellConSesion() {
               </Routes>
             </div>
             {!enVisita && <BottomNav />}
+            </Opiniones>
           </RecorridoProvider>
         </UbicacionProvider>
       </LocationGate>

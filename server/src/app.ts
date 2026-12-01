@@ -29,6 +29,7 @@ import { notificacionesRouter } from './routes/notificaciones.js';
 import { solicitudesRouter } from './routes/solicitudes.js';
 import { interaccionesRouter } from './routes/interacciones.js';
 import { grabacionesRouter } from './routes/grabaciones.js';
+import { opinionesRouter } from './routes/opiniones.js';
 
 export const app = express();
 const origins = (process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -75,6 +76,9 @@ app.use('/api/solicitudes', solicitudesRouter);
 // el resumen, las grabaciones y a quién grabar son solo de admin.
 app.use('/api/interacciones', interaccionesRouter);
 app.use('/api/grabaciones', grabacionesRouter);
+// Opiniones de los vendedores (reportes, calificación del mes y qué tan
+// fácil fue cada tarea): el vendedor manda las suyas; verlas es solo de admin.
+app.use('/api/opiniones', opinionesRouter);
 
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
   console.error(err);

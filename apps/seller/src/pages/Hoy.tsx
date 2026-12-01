@@ -21,7 +21,9 @@ import { ParadaFila } from '../components/ParadaFila';
 import { EstadoConexion } from '../components/EstadoConexion';
 import { HojaLlamada, VistaLlamadas } from '../components/Llamadas';
 import { QueMideLaApp } from '../components/QueMide';
-import { IconAbajo, IconCalendario, IconCamara, IconCheck, IconFuego, IconInfo, IconMas, IconNavegar, IconRecargar, IconRuta, IconSalir, IconTelefono, IconTienda } from '../icons';
+import { useOpinion } from '../opiniones';
+import { TarjetaCalificacion } from '../components/Opiniones';
+import { IconAbajo, IconCalendario, IconCamara, IconCheck, IconFuego, IconInfo, IconMas, IconNavegar, IconRecargar, IconRuta, IconSalir, IconTelefono, IconTienda, IconAlerta } from '../icons';
 
 const RECARGA_AL_VOLVER_MS = 2 * 60 * 1000;
 
@@ -31,6 +33,7 @@ export function Hoy() {
   const navigate = useNavigate();
   const cambios = useCambiosDeRuta();
   const recorrido = useRecorrido();
+  const opinion = useOpinion();
   // La vista va en la URL: al volver de registrar una visita se queda donde estaba.
   const [params, setParams] = useSearchParams();
   const vista = params.get('vista') === 'llamar' ? 'llamar' : 'ruta';
@@ -96,6 +99,16 @@ export function Hoy() {
   const llamadas = useMemo(() => agruparLlamadas(lista ?? [], posicion), [lista, posicion]);
   const porLlamar = llamadas.grupos.reduce((n, g) => n + g.paradas.length, 0);
 
+  // Momento tranquilo para pedir la calificación del mes (ver opiniones.tsx):
+  // ya cargó su avance y no tiene nada abierto encima.
+  const visitasParaOpinion = (progreso?.hoy === fechaLocal() ? progreso.visitasHoy : 0) + pendientesHoy;
+  const algoAbierto = !!(hoja || ligando || eligiendoVisita || menu || queMide);
+  useEffect(() => {
+    if (!progreso || algoAbierto || !opinion.listo) return;
+    const t = setTimeout(() => opinion.enMiRuta(visitasParaOpinion), 1500);
+    return () => clearTimeout(t);
+  }, [!!progreso, algoAbierto, visitasParaOpinion, opinion.listo, opinion.etapa]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!vendedor) return null;
 
   const hoyIso = fechaLocal();
@@ -125,8 +138,12 @@ export function Hoy() {
           aria-label="Mi cuenta"
           data-tour="cuenta"
           className="tap"
-          style={{ width: 56, height: 56, borderRadius: '50%', background: vendedor.color, color: '#fff', fontWeight: 800, fontSize: 20, flex: 'none' }}
-        >{vendedor.iniciales}</button>
+          style={{ width: 56, height: 56, borderRadius: '50%', background: vendedor.color, color: '#fff', fontWeight: 800, fontSize: 20, flex: 'none', position: 'relative' }}
+        >
+          {vendedor.iniciales}
+          {/* Calificación del mes pendiente (del día 18 en adelante). */}
+          {opinion.etapa >= 2 && <span aria-label="Tienes algo pendiente" style={{ position: 'absolute', top: 1, right: 1, width: 15, height: 15, borderRadius: '50%', background: '#e03a2e', border: '2.5px solid #eef5f0' }} />}
+        </button>
         <div style={{ flex: 1, minWidth: 0 }}>
           <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, color: 'var(--ink-900)', letterSpacing: '-.3px' }}>Hola, {primerNombre}</h1>
           <div style={{ fontSize: 15, fontWeight: 600, color: '#6f7d75', marginTop: 2 }}>
@@ -150,6 +167,7 @@ export function Hoy() {
       <div className="hoy-grid">
         <div className="hoy-col-fija" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {enZona && <AvisoZona estado={enZona.estado} mensaje={enZona.zona.mensaje} />}
+          {opinion.etapa >= 2 && <TarjetaCalificacion />}
           <Avance
             visitas={visitasHoy} racha={progreso?.racha ?? 0}
             ruta={{ hechas: Math.max(0, visitasHoy - nuevosHoy), meta: metaRuta }}
@@ -222,7 +240,7 @@ export function Hoy() {
         <HojaLigar
           vendedorId={vendedor.id} visita={ligando}
           onCerrar={() => setLigando(null)}
-          onLigada={(mensaje) => { setLigando(null); setAviso(mensaje); cargar(); }}
+          onLigada={(mensaje) => { setLigando(null); setAviso(mensaje); cargar(); opinion.terminoTarea(['ligar']); }}
         />
       )}
 
@@ -239,12 +257,12 @@ export function Hoy() {
           parada={hoja}
           vendedorId={vendedor.id}
           onCerrar={() => setHoja(null)}
-          onGuardada={(mensaje) => { setHoja(null); setAviso(mensaje); }}
+          onGuardada={(mensaje) => { setHoja(null); setAviso(mensaje); opinion.terminoTarea(['llamada']); }}
         />
       )}
 
       {aviso && (
-        <div role="status" className="aparecer" onClick={() => setAviso(null)} style={{ position: 'absolute', left: 16, right: 16, bottom: 86, zIndex: 80, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
+        <div role="status" className="aparecer" onClick={() => setAviso(null)} style={{ position: 'absolute', left: 16, right: 16, bottom: opinion.pregunta ? 290 : 86, zIndex: 80, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
           <div style={{ maxWidth: 560, display: 'flex', alignItems: 'center', gap: 10, background: '#163d2a', color: '#fff', borderRadius: 16, padding: '14px 16px', fontSize: 15, fontWeight: 700, lineHeight: 1.4, boxShadow: '0 8px 24px rgba(0,0,0,.25)', pointerEvents: 'auto' }}>
             <span style={{ flex: 'none', color: '#8fe3b6', display: 'flex' }}><IconCheck size={22} stroke={3} /></span>
             {aviso}
@@ -278,6 +296,16 @@ export function Hoy() {
               </button>
               <button className="btn btn-ghost tap" style={{ justifyContent: 'flex-start' }} onClick={() => { setMenu(false); setQueMide(true); }}>
                 <IconInfo size={20} /> Qué registra la app
+              </button>
+              {opinion.etapa > 0 && (
+                <button className="btn btn-ghost tap" style={{ justifyContent: 'flex-start', background: '#fff5dc', color: '#7a5600' }} onClick={() => { setMenu(false); opinion.abrirCalificacion(); }}>
+                  <span style={{ fontSize: 19, lineHeight: 1 }}>⭐</span> Calificar la app
+                  {opinion.etapa >= 2 && <span style={{ marginLeft: 'auto', width: 10, height: 10, borderRadius: '50%', background: '#e03a2e' }} />}
+                </button>
+              )}
+              <button className="btn btn-ghost tap" style={{ justifyContent: 'flex-start', flexDirection: 'column', alignItems: 'flex-start', gap: 0, paddingTop: 10, paddingBottom: 10 }} onClick={() => { setMenu(false); opinion.abrirReporte(); }}>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}><IconAlerta size={20} /> Reportar un problema</span>
+                <span style={{ fontSize: 13.5, fontWeight: 600, color: '#6f7d75', marginLeft: 30 }}>o mandarnos una idea</span>
               </button>
             </div>
             {avisos.estado === 'denied' && (

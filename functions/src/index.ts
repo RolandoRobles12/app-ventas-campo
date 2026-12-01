@@ -72,6 +72,21 @@ export const recordatoriosDeCitas = onSchedule(
   },
 );
 
+// Calificación del mes de la app: aviso a la tablet de quien no la ha
+// contestado, en los últimos días del mes (ver _server/recordatorios.ts).
+export const recordatorioCalificacion = onSchedule(
+  { schedule: '47 10 * * *', timeZone: 'America/Mexico_City', timeoutSeconds: 300 },
+  async () => {
+    const { enviarRecordatorioCalificacion } = await import('./_server/recordatorios.js');
+    try {
+      const n = await enviarRecordatorioCalificacion();
+      if (n) console.log(`Calificación del mes: aviso enviado a ${n} vendedores.`);
+    } catch (err) {
+      console.error('Aviso de calificación del mes falló:', err);
+    }
+  },
+);
+
 // "Hizo solicitud" que quedaron sin su solicitud de HubSpot (aún no aparecía
 // o no había señal): se ligan solas con la solicitud del vendedor creada más
 // cerca de la hora de la visita (ver _server/solicitudes.ts).
