@@ -35,7 +35,7 @@ const cuando = (iso: string) => {
   return rel.startsWith('hace') ? `${fechaHora(iso)} (${rel})` : fechaHora(iso);
 };
 
-const AYUDA_CALIFICACION = 'Una vez al mes (desde el día 10) la app le pregunta al vendedor "¿Qué te parece la app?". Si la contesta, ya no le sale hasta el mes siguiente. Si no, se insiste más: del día 18 queda fija en su pantalla y en los últimos 5 días sale al abrir la app y le llega un aviso a la tablet.';
+const AYUDA_CALIFICACION = 'Una vez al mes, al abrir la app, se le pregunta al vendedor "¿Qué te parece la app?". Si la contesta, ya no le sale hasta el mes siguiente. Si toca "Ahora no", vuelve a salir 2 días después; a los 7 días de la primera vez queda fija en su pantalla, y en los últimos 5 días del mes sale en pantalla completa al abrir la app y le llega un aviso a la tablet.';
 const AYUDA_ESFUERZO = 'Al terminar una tarea, la app pregunta "¿Qué tan fácil fue…?" de 1 (muy difícil) a 5 (muy fácil). Cada tarea se le pregunta a un vendedor como máximo cada 14 días y nunca más de una pregunta al día. Las respuestas de visitas que se bloquearon antes de guardarse (lejos, sin GPS…) se cuentan aparte para no mezclarlas con el promedio.';
 
 function Pestanas({ valor, onCambio, nuevos }: { valor: Pestana; onCambio: (v: Pestana) => void; nuevos: number }) {
@@ -288,7 +288,6 @@ function Calificacion() {
   return (
     <div style={{ opacity: cargando ? 0.6 : 1, transition: 'opacity .15s' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>{selector}<span style={{ marginBottom: 16 }}><Ayuda texto={AYUDA_CALIFICACION} /></span></div>
-      {esActual && dia < 10 && <div style={{ marginBottom: 16 }}><Aviso tono="info">La pregunta del mes empieza a salirles a los vendedores el día 10.</Aviso></div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14, marginBottom: 16 }}>
         <StatTile

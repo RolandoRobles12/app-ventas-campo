@@ -174,7 +174,7 @@ export const api = {
   // Opiniones (ver opiniones.tsx): lo que se manda pasa antes por la cola de la tablet.
   opinionEstado: (vendedorId: string) => req<{
     esfuerzo: Record<string, number>; ultimoEsfuerzoDia: string | null;
-    calificacion: { periodo: string; contestada: boolean; posposiciones: number; ultimaPosposicion: number | null };
+    calificacion: { periodo: string; contestada: boolean; posposiciones: number; ultimaPosposicion: number | null; primeraVez: number | null };
   }>(`/opiniones/estado/${vendedorId}`),
   enviarOpinion: (ruta: string, body: Record<string, unknown>) =>
     req<unknown>(`/opiniones${ruta}`, { method: 'POST', body: JSON.stringify(body) }),

@@ -99,15 +99,15 @@ export function Hoy() {
   const llamadas = useMemo(() => agruparLlamadas(lista ?? [], posicion), [lista, posicion]);
   const porLlamar = llamadas.grupos.reduce((n, g) => n + g.paradas.length, 0);
 
-  // Momento tranquilo para pedir la calificación del mes (ver opiniones.tsx):
-  // ya cargó su avance y no tiene nada abierto encima.
-  const visitasParaOpinion = (progreso?.hoy === fechaLocal() ? progreso.visitasHoy : 0) + pendientesHoy;
-  const algoAbierto = !!(hoja || ligando || eligiendoVisita || menu || queMide);
+  // La calificación del mes se pide al abrir la app (ver opiniones.tsx): en
+  // cuanto cargó su avance y no tiene nada abierto encima (ni la bienvenida
+  // o las novedades).
+  const algoAbierto = !!(hoja || ligando || eligiendoVisita || menu || queMide || recorrido.modalAbierto);
   useEffect(() => {
     if (!progreso || algoAbierto || !opinion.listo) return;
-    const t = setTimeout(() => opinion.enMiRuta(visitasParaOpinion), 1500);
+    const t = setTimeout(() => opinion.enMiRuta(), 1500);
     return () => clearTimeout(t);
-  }, [!!progreso, algoAbierto, visitasParaOpinion, opinion.listo, opinion.etapa]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [!!progreso, algoAbierto, opinion.listo, opinion.etapa]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!vendedor) return null;
 
@@ -141,7 +141,7 @@ export function Hoy() {
           style={{ width: 56, height: 56, borderRadius: '50%', background: vendedor.color, color: '#fff', fontWeight: 800, fontSize: 20, flex: 'none', position: 'relative' }}
         >
           {vendedor.iniciales}
-          {/* Calificación del mes pendiente (del día 18 en adelante). */}
+          {/* Calificación del mes pendiente (a los 7 días de pedirla sin respuesta). */}
           {opinion.etapa >= 2 && <span aria-label="Tienes algo pendiente" style={{ position: 'absolute', top: 1, right: 1, width: 15, height: 15, borderRadius: '50%', background: '#e03a2e', border: '2.5px solid #eef5f0' }} />}
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
