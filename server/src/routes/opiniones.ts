@@ -70,7 +70,7 @@ opinionesRouter.get('/estado/:vendedorId', async (req, res) => {
     db.collection(COL_CALIFICACIONES).doc(idCalificacion(vendedorId, periodo)).get(),
   ]);
   const e = estado.data() ?? {};
-  const c = (e.calificacion ?? {}) as { periodo?: string; posposiciones?: number; ultimaPosposicion?: number };
+  const c = (e.calificacion ?? {}) as { periodo?: string; posposiciones?: number; ultimaPosposicion?: number; primeraVez?: number };
   res.json({
     esfuerzo: (e.esfuerzo ?? {}) as Record<string, number>,
     ultimoEsfuerzoDia: (e.ultimoEsfuerzoDia as string | undefined) ?? null,
@@ -79,6 +79,7 @@ opinionesRouter.get('/estado/:vendedorId', async (req, res) => {
       contestada: calif.exists,
       posposiciones: c.periodo === periodo ? c.posposiciones ?? 0 : 0,
       ultimaPosposicion: c.periodo === periodo ? c.ultimaPosposicion ?? null : null,
+      primeraVez: c.periodo === periodo ? c.primeraVez ?? null : null,
     },
   });
 });
@@ -151,7 +152,7 @@ opinionesRouter.post('/calificacion', async (req, res) => {
 
 // "Ahora no": se vuelve a preguntar después, cada vez con más insistencia.
 opinionesRouter.post('/calificacion/posponer', async (req, res) => {
-  const { vendedorId, periodo, en } = (req.body ?? {}) as Record<string, unknown>;
+  const { vendedorId, periodo, en, primeraVez } = (req.body ?? {}) as Record<string, unknown>;
   if (typeof vendedorId !== 'string' || !vendedorId || typeof periodo !== 'string' || !PERIODO.test(periodo)) {
     return res.status(400).json({ error: 'datos_invalidos', message: 'vendedorId y periodo son requeridos' });
   }
@@ -159,9 +160,11 @@ opinionesRouter.post('/calificacion/posponer', async (req, res) => {
   const cuando = capturado(en).toMillis();
   await db.runTransaction(async (tx) => {
     const ref = db.collection(COL_ESTADO).doc(vendedorId);
-    const c = ((await tx.get(ref)).data()?.calificacion ?? {}) as { periodo?: string; posposiciones?: number };
+    const c = ((await tx.get(ref)).data()?.calificacion ?? {}) as { periodo?: string; posposiciones?: number; primeraVez?: number };
     const mismo = c.periodo === periodo;
-    tx.set(ref, { calificacion: { periodo, posposiciones: (mismo ? c.posposiciones ?? 0 : 0) + 1, ultimaPosposicion: cuando } }, { merge: true });
+    // Primera vez que se le mostró este mes: de ahí cuenta la insistencia.
+    const primera = Math.min(mismo && c.primeraVez ? c.primeraVez : Infinity, primeraVez == null ? cuando : capturado(primeraVez).toMillis(), cuando);
+    tx.set(ref, { calificacion: { periodo, posposiciones: (mismo ? c.posposiciones ?? 0 : 0) + 1, ultimaPosposicion: cuando, primeraVez: primera } }, { merge: true });
   });
   res.status(204).end();
 });

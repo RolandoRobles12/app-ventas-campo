@@ -235,7 +235,8 @@ export function PantallaCalificacion({ modo, estrellasIniciales, nombre, onCalif
   );
 }
 
-// Del día 18 en adelante, mientras no conteste: fija arriba en "Mi ruta".
+// A los 7 días de pedirla sin respuesta (o en los últimos días del mes):
+// fija arriba en "Mi ruta".
 // No se puede cerrar, pero tampoco estorba para trabajar.
 export function TarjetaCalificacion() {
   const { abrirCalificacion } = useOpinion();

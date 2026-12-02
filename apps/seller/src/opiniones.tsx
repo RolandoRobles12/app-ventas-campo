@@ -10,9 +10,10 @@ import { AvisoFrustracion, HojaReporte, PantallaCalificacion, PreguntaEsfuerzo }
 //
 //   - Reportar un problema: siempre en su menú (tocando sus iniciales), y
 //     un aviso discreto cuando la app nota toques de frustración.
-//   - Calificación del mes ("¿Qué te parece la app?"): desde el día 10. Si
-//     la contesta, ya no sale hasta el mes siguiente; si no, se insiste más
-//     cada semana (ver etapaCalificacion). Nunca bloquea la app.
+//   - Calificación del mes ("¿Qué te parece la app?"): sale al abrir la app
+//     (cualquier día). Si la contesta, ya no sale hasta el mes siguiente; si
+//     no, se insiste más con el tiempo (ver etapaCalificacion). Nunca
+//     bloquea la app.
 //   - Esfuerzo ("¿Qué tan fácil fue…?") al terminar una tarea importante:
 //     cada tarea como máximo una vez cada 14 días y nunca más de una
 //     pregunta al día.
@@ -25,8 +26,8 @@ export type Tarea = 'visita' | 'negocio_nuevo' | 'llamada' | 'llegar' | 'ligar';
 export const TAREAS_EN_VISITA: Tarea[] = ['visita', 'negocio_nuevo', 'llegar'];
 
 const CADA_TAREA_MS = 14 * 86_400_000;
-const DIA_INICIO_CALIFICACION = 10;
-const DIA_INSISTIR = 18;
+// Si no la contesta, a los 7 días de la primera vez queda fija en Mi ruta.
+const INSISTIR_MS = 7 * 86_400_000;
 const DIAS_FINALES = 5;
 // Etapa 1: si toca "Ahora no", vuelve a salir hasta 2 días después.
 const POSPONER_ETAPA1_MS = 2 * 86_400_000;
@@ -39,7 +40,11 @@ const FRUSTRACION_PAUSA_MS = 1500;
 interface EstadoLocal {
   esfuerzo: Record<string, number>;
   ultimoEsfuerzoDia: string | null;
-  calificacion: { periodo: string; contestada: boolean; posposiciones: number; ultimaPosposicion: number | null };
+  calificacion: {
+    periodo: string; contestada: boolean; posposiciones: number; ultimaPosposicion: number | null;
+    // Cuándo se le mostró por primera vez este mes (de ahí cuenta la insistencia).
+    primeraVez?: number | null;
+  };
   // Día en que se le mostró sola la calificación (no se repite el mismo día).
   calificacionMostradaDia?: string | null;
   // Día en que salió al abrir la app (últimos días del mes).
@@ -49,9 +54,10 @@ interface EstadoLocal {
 
 export interface PreguntaActiva { id: string; tarea: Tarea; tuvoBloqueo: boolean; sinSenal: boolean; ruta: string }
 
-// 0: nada que pedir; 1: hoja con "Ahora no" (días 10–17); 2: además tarjeta
-// fija en "Mi ruta" y punto rojo en sus iniciales (del 18); 3: además sale al
-// abrir la app y llega un aviso a la tablet (últimos 5 días).
+// 0: nada que pedir; 1: hoja con "Ahora no" al abrir la app; 2: además
+// tarjeta fija en "Mi ruta" y punto rojo en sus iniciales (7 días después de
+// la primera vez); 3: además sale en pantalla completa al abrir la app y llega
+// un aviso a la tablet (últimos 5 días del mes, para que no se le pase).
 export type EtapaCalificacion = 0 | 1 | 2 | 3;
 
 const periodoActual = () => fechaLocal().slice(0, 7);
@@ -60,15 +66,12 @@ function diasDelMes(periodo: string): number {
   return new Date(y, m, 0).getDate();
 }
 
-// Los vendedores de prueba (modo prueba de un admin) la ven desde el día 1
-// para poder probarla; sus respuestas no cuentan en los indicadores.
-export function etapaCalificacion(e: EstadoLocal, prueba = false, hoy = fechaLocal()): EtapaCalificacion {
+export function etapaCalificacion(e: EstadoLocal, hoy = fechaLocal(), ahora = Date.now()): EtapaCalificacion {
   const periodo = hoy.slice(0, 7);
-  if (e.calificacion.periodo === periodo && e.calificacion.contestada) return 0;
-  const dia = Number(hoy.slice(8, 10));
-  if (dia < DIA_INICIO_CALIFICACION) return prueba ? 1 : 0;
-  if (dia > diasDelMes(periodo) - DIAS_FINALES) return 3;
-  return dia >= DIA_INSISTIR ? 2 : 1;
+  const c = e.calificacion.periodo === periodo ? e.calificacion : null;
+  if (c?.contestada) return 0;
+  if (Number(hoy.slice(8, 10)) > diasDelMes(periodo) - DIAS_FINALES) return 3;
+  return c?.primeraVez && ahora - c.primeraVez >= INSISTIR_MS ? 2 : 1;
 }
 
 // ——— Lo guardado en la tablet ———
@@ -108,6 +111,7 @@ function combinar(local: EstadoLocal, s: EstadoServidor): EstadoLocal {
       periodo: sc.periodo, contestada: lc.contestada || sc.contestada,
       posposiciones: Math.max(lc.posposiciones, sc.posposiciones),
       ultimaPosposicion: Math.max(lc.ultimaPosposicion ?? 0, sc.ultimaPosposicion ?? 0) || null,
+      primeraVez: Math.min(lc.primeraVez || Infinity, sc.primeraVez || Infinity) || null,
     }
     : { ...sc };
   return { ...local, esfuerzo, ultimoEsfuerzoDia, calificacion };
@@ -212,8 +216,8 @@ interface OpinionState {
   // Terminó una tarea: si toca, se le pregunta qué tan fácil fue.
   terminoTarea: (candidatas: Tarea[], ctx?: { tuvoBloqueo?: boolean; sinSenal?: boolean }) => void;
   responderEsfuerzo: (puntaje: number | null, motivos?: string[], comentario?: string) => void;
-  // "Mi ruta" avisa que se está mostrando (momento tranquilo para pedir la calificación).
-  enMiRuta: (visitasHoy: number) => void;
+  // "Mi ruta" avisa que ya está lista (ahí se pide la calificación del mes).
+  enMiRuta: () => void;
   abrirCalificacion: (estrellas?: number) => void;
   abrirReporte: () => void;
 }
@@ -255,8 +259,9 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
     return () => { vivo = false; window.removeEventListener('online', onLine); clearInterval(t); };
   }, [vendedor.id, setEstado]);
 
-  const prueba = vendedor.prueba === true;
-  const etapa = etapaCalificacion(estado, prueba);
+  const etapa = etapaCalificacion(estado);
+  // Quien apenas hoy vio la bienvenida todavía no conoce la app: se le pregunta otro día.
+  const nuevoHoy = !vendedor.onboardingVisto || fechaLocal(new Date(vendedor.onboardingVisto)) === fechaLocal();
 
   // ——— Esfuerzo ———
 
@@ -298,27 +303,31 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
 
   // ——— Calificación del mes ———
 
-  const marcarMostrada = useCallback(() => setEstado((e) => ({ ...e, calificacionMostradaDia: fechaLocal() })), [setEstado]);
+  const marcarMostrada = useCallback(() => setEstado((e) => ({
+    ...e,
+    calificacionMostradaDia: fechaLocal(),
+    calificacion: { ...e.calificacion, primeraVez: e.calificacion.primeraVez ?? Date.now() },
+  })), [setEstado]);
 
-  const enMiRuta = useCallback((visitasHoy: number) => {
+  // Al abrir la app, en cuanto "Mi ruta" está lista y sin nada encima.
+  const enMiRuta = useCallback(() => {
     const e = estadoRef.current;
-    const et = etapaCalificacion(e, prueba);
+    const et = etapaCalificacion(e);
     const hoy = fechaLocal();
-    if (!cargado || !et || calificacion || preguntaRef.current || modalAbierto || e.calificacionMostradaDia === hoy) return;
-    // Un momento tranquilo: ya registró su primera visita del día (o ya es tarde).
-    if (visitasHoy < 1 && new Date().getHours() < 13) return;
+    if (!cargado || !et || nuevoHoy || calificacion || preguntaRef.current || modalAbierto || e.calificacionMostradaDia === hoy) return;
     if (et === 1 && e.ultimoEsfuerzoDia === hoy) return;
     if (et === 1 && e.calificacion.ultimaPosposicion && Date.now() - e.calificacion.ultimaPosposicion < POSPONER_ETAPA1_MS) return;
     marcarMostrada();
     setCalificacion({ modo: 'hoja' });
-  }, [cargado, calificacion, modalAbierto, marcarMostrada, prueba]);
+  }, [cargado, nuevoHoy, calificacion, modalAbierto, marcarMostrada]);
 
   // Últimos días del mes: sale al abrir la app (una vez al día).
   useEffect(() => {
-    if (!cargado || modalAbierto || etapa !== 3 || calificacion) return;
+    if (!cargado || modalAbierto || nuevoHoy || etapa !== 3 || calificacion) return;
     const hoy = fechaLocal();
     if (estadoRef.current.aperturaDia === hoy) return;
-    setEstado((e) => ({ ...e, aperturaDia: hoy, calificacionMostradaDia: hoy }));
+    marcarMostrada();
+    setEstado((e) => ({ ...e, aperturaDia: hoy }));
     setCalificacion({ modo: 'pantalla' });
   }, [cargado, modalAbierto, etapa]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -326,7 +335,7 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
   useEffect(() => {
     if (!new URLSearchParams(search).has('calificar')) return;
     navigate(pathname, { replace: true });
-    if (etapaCalificacion(estadoRef.current, prueba)) { marcarMostrada(); setCalificacion({ modo: 'hoja' }); }
+    if (etapaCalificacion(estadoRef.current)) { marcarMostrada(); setCalificacion({ modo: 'hoja' }); }
   }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const calificar = useCallback((estrellas: number) => {
@@ -347,7 +356,7 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
   const posponer = useCallback(() => {
     const en = Date.now();
     setEstado((e) => ({ ...e, calificacion: { ...e.calificacion, posposiciones: e.calificacion.posposiciones + 1, ultimaPosposicion: en } }));
-    encolar('/calificacion/posponer', { vendedorId: vendedor.id, periodo: periodoActual(), en });
+    encolar('/calificacion/posponer', { vendedorId: vendedor.id, periodo: periodoActual(), en, primeraVez: estadoRef.current.calificacion.primeraVez ?? en });
   }, [vendedor.id, setEstado]);
 
   // ——— Reportes ———

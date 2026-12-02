@@ -31,11 +31,9 @@ export const TAREAS_ESFUERZO: Record<string, { titulo: string; motivos: Record<s
 export const TIPOS_REPORTE: Record<string, string> = { problema: 'Algo no funciona', idea: 'Una idea' };
 export const ESTADOS_REPORTE = ['nuevo', 'visto', 'en_proceso', 'resuelto'] as const;
 
-// La calificación del mes se pide desde el día 10 (para que ya haya usado
-// la app varios días) y en los últimos 5 días del mes se insiste más: sale
-// al abrir la app y se manda un aviso a la tablet.
-export const DIA_INICIO_CALIFICACION = 10;
-export const DIAS_FINALES = 5;
+// La calificación del mes sale al abrir la app (cualquier día). En los
+// últimos 5 días del mes se insiste más: sale al abrir la app en pantalla
+// completa y se manda un aviso a la tablet (ver recordatorios.ts).
 
 // "2026-12-01" → "2026-12"
 export const periodoDe = (fechaIso: string) => fechaIso.slice(0, 7);
