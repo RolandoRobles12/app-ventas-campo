@@ -60,11 +60,13 @@ function diasDelMes(periodo: string): number {
   return new Date(y, m, 0).getDate();
 }
 
-export function etapaCalificacion(e: EstadoLocal, hoy = fechaLocal()): EtapaCalificacion {
+// Los vendedores de prueba (modo prueba de un admin) la ven desde el día 1
+// para poder probarla; sus respuestas no cuentan en los indicadores.
+export function etapaCalificacion(e: EstadoLocal, prueba = false, hoy = fechaLocal()): EtapaCalificacion {
   const periodo = hoy.slice(0, 7);
   if (e.calificacion.periodo === periodo && e.calificacion.contestada) return 0;
   const dia = Number(hoy.slice(8, 10));
-  if (dia < DIA_INICIO_CALIFICACION) return 0;
+  if (dia < DIA_INICIO_CALIFICACION) return prueba ? 1 : 0;
   if (dia > diasDelMes(periodo) - DIAS_FINALES) return 3;
   return dia >= DIA_INSISTIR ? 2 : 1;
 }
@@ -253,7 +255,8 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
     return () => { vivo = false; window.removeEventListener('online', onLine); clearInterval(t); };
   }, [vendedor.id, setEstado]);
 
-  const etapa = etapaCalificacion(estado);
+  const prueba = vendedor.prueba === true;
+  const etapa = etapaCalificacion(estado, prueba);
 
   // ——— Esfuerzo ———
 
@@ -299,7 +302,7 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
 
   const enMiRuta = useCallback((visitasHoy: number) => {
     const e = estadoRef.current;
-    const et = etapaCalificacion(e);
+    const et = etapaCalificacion(e, prueba);
     const hoy = fechaLocal();
     if (!cargado || !et || calificacion || preguntaRef.current || modalAbierto || e.calificacionMostradaDia === hoy) return;
     // Un momento tranquilo: ya registró su primera visita del día (o ya es tarde).
@@ -308,7 +311,7 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
     if (et === 1 && e.calificacion.ultimaPosposicion && Date.now() - e.calificacion.ultimaPosposicion < POSPONER_ETAPA1_MS) return;
     marcarMostrada();
     setCalificacion({ modo: 'hoja' });
-  }, [cargado, calificacion, modalAbierto, marcarMostrada]);
+  }, [cargado, calificacion, modalAbierto, marcarMostrada, prueba]);
 
   // Últimos días del mes: sale al abrir la app (una vez al día).
   useEffect(() => {
@@ -323,7 +326,7 @@ export function OpinionProvider({ vendedor, modalAbierto, children }: { vendedor
   useEffect(() => {
     if (!new URLSearchParams(search).has('calificar')) return;
     navigate(pathname, { replace: true });
-    if (etapaCalificacion(estadoRef.current)) { marcarMostrada(); setCalificacion({ modo: 'hoja' }); }
+    if (etapaCalificacion(estadoRef.current, prueba)) { marcarMostrada(); setCalificacion({ modo: 'hoja' }); }
   }, [search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const calificar = useCallback((estrellas: number) => {

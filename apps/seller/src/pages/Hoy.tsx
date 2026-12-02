@@ -132,7 +132,7 @@ export function Hoy() {
 
   return (
     <Pantalla ancho={1060}>
-      <header style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 18 }}>
+      <header className="hoy-encabezado" style={{ display: 'flex', alignItems: 'center', marginBottom: 18 }}>
         <button
           onClick={() => setMenu(true)}
           aria-label="Mi cuenta"
@@ -145,8 +145,8 @@ export function Hoy() {
           {opinion.etapa >= 2 && <span aria-label="Tienes algo pendiente" style={{ position: 'absolute', top: 1, right: 1, width: 15, height: 15, borderRadius: '50%', background: '#e03a2e', border: '2.5px solid #eef5f0' }} />}
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, color: 'var(--ink-900)', letterSpacing: '-.3px' }}>Hola, {primerNombre}</h1>
-          <div style={{ fontSize: 15, fontWeight: 600, color: '#6f7d75', marginTop: 2 }}>
+          <h1 className="ellipsis" style={{ margin: 0, fontSize: 26, fontWeight: 800, color: 'var(--ink-900)', letterSpacing: '-.3px' }}>Hola, {primerNombre}</h1>
+          <div className="ellipsis" style={{ fontSize: 15, fontWeight: 600, color: '#6f7d75', marginTop: 2 }}>
             {fechaLarga()}
             {vendedor.prueba && (
               <span title="Eres un vendedor de prueba: lo que registres no cuenta en los indicadores del equipo." style={{ marginLeft: 8, fontSize: 12.5, fontWeight: 800, color: '#7b1da3', background: '#f3e6f9', borderRadius: 10, padding: '2px 8px', verticalAlign: 'middle' }}>MODO PRUEBA</span>
@@ -154,6 +154,16 @@ export function Hoy() {
           </div>
         </div>
         <EstadoConexion />
+        {/* Siempre a la mano: reportar algo que falla o mandar una idea. */}
+        <button
+          onClick={() => opinion.abrirReporte()}
+          aria-label="Ayuda: reportar un problema o mandar una idea"
+          data-tour="ayuda"
+          className="tap"
+          style={{ height: 48, padding: '0 14px', borderRadius: 14, background: '#fff', border: '1px solid #dfe9e2', display: 'flex', alignItems: 'center', gap: 7, color: 'var(--aviva-green-700)', fontSize: 15, fontWeight: 800, flex: 'none' }}
+        >
+          <IconAlerta size={20} /><span className="texto-ancho">Ayuda</span>
+        </button>
         <button
           onClick={() => { refrescarUbicacion(); cargar(); }}
           aria-label="Actualizar"

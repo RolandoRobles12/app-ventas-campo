@@ -50,6 +50,7 @@ const PASOS: PasoRecorrido[] = [
   { objetivo: 'conexion', titulo: 'Funciona sin señal', texto: 'Si no hay internet, lo que registras se guarda en el teléfono y se envía solo. "Al día" significa que ya se envió todo.' },
   { objetivo: 'nav-mapa', titulo: 'Mapa', texto: 'Ve todas tus paradas en el mapa para planear por dónde empezar. Las zonas en rojo son donde no puedes visitar negocios.' },
   { objetivo: 'nav-historial', titulo: 'Historial', texto: 'Revisa lo que registraste y cómo vas en la semana.' },
+  { objetivo: 'ayuda', titulo: '¿Algo falla? Avísanos', texto: 'Toca "Ayuda" para contarnos qué pasó o mandarnos una idea. Puedes escribir o grabar una nota de voz, aunque no tengas señal.' },
   { objetivo: 'cuenta', titulo: 'Tu cuenta', texto: 'Toca tus iniciales para volver a ver esta guía, practicar una visita o cerrar sesión.' },
 ];
 

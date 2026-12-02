@@ -93,3 +93,8 @@ a { color: inherit; }
 .aparecer { animation: aparecer .2s ease-out; }
 @keyframes girar { to { transform: rotate(360deg); } }
 .girando { animation: girar .9s linear infinite; }
+
+/* Texto de botones del encabezado que en teléfonos angostos queda solo con su ícono. */
+@media (max-width: 440px) { .texto-ancho { display: none; } }
+.hoy-encabezado { gap: 14px; }
+@media (max-width: 440px) { .hoy-encabezado { gap: 8px; } }
