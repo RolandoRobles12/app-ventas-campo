@@ -9,7 +9,7 @@ import { usePantallaModal } from '../analitica';
 export const NOVEDADES_VERSION = '2026-12';
 
 const NOVEDADES = [
-  { Icon: IconAlerta, color: '#8f3025', fondo: '#fdecea', titulo: '¿Algo falla? Avísanos', texto: 'Toca tus iniciales y elige "Reportar un problema". Escribe qué pasó o graba una nota de voz; también puedes mandarnos ideas. Funciona aunque no tengas señal.' },
+  { Icon: IconAlerta, color: '#8f3025', fondo: '#fdecea', titulo: '¿Algo falla? Avísanos', texto: 'Toca "Ayuda", arriba a la derecha en Mi ruta. Escribe qué pasó o graba una nota de voz; también puedes mandarnos ideas. Funciona aunque no tengas señal.' },
   { Icon: IconCheck, color: '#15703f', fondo: '#dcf1e5', titulo: 'Una pregunta rápida de vez en cuando', texto: 'Al terminar algunas tareas te preguntamos qué tan fácil fue, con un solo toque. Nunca más de una pregunta al día. Si no quieres contestar, sigue normal.' },
   { Icon: IconCalendario, color: '#7b1da3', fondo: '#f3e6f9', titulo: 'Califica la app cada mes', texto: 'Una vez al mes te preguntamos "¿Qué te parece la app?". Con tocar una estrella es suficiente, y ese mes ya no te lo volvemos a preguntar.' },
   { Icon: IconInfo, color: '#1d5fae', fondo: '#e2ecfb', titulo: 'Mejoramos la app con tu uso', texto: 'Registramos cómo usas la app, incluso grabando la pantalla, para mejorarla para ti. Nunca lo que escribes ni tus fotos.' },
