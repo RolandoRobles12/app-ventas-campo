@@ -39,7 +39,12 @@ export function Territorio() {
   const [editando, setEditando] = useState(false);
   const [encuadrar, setEncuadrar] = useState(0);
   const vivo = useRef(true);
-  useEffect(() => () => { vivo.current = false; }, []);
+  // Se vuelve a poner en true al montar: en desarrollo React monta, desmonta y vuelve a montar,
+  // y si solo se apagara aquí la página se quedaría para siempre en "Cargando territorio…".
+  useEffect(() => {
+    vivo.current = true;
+    return () => { vivo.current = false; };
+  }, []);
 
   const cargar = () => api.territorio(id).then((x) => { if (vivo.current) setT(x); }).catch((e) => setError(e.message || 'No se pudo leer el territorio'));
   useEffect(() => { cargar(); api.zonasRestringidas().then(setZonas).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
