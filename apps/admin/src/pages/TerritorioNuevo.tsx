@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { api, type ConteoTerritorio, type ContornoGeo, type EstadoGeo, type MunicipioGeo, type MunicipioRef, type OpcionesTerritorio, type ZonaPunto } from '../api';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { api, type ConteoTerritorio, type ContornoGeo, type EstadoGeo, type MunicipioGeo, type MunicipioRef, type OpcionesTerritorio, type TerritorioDetalle, type ZonaPunto } from '../api';
 import { useFilters } from '../filters';
 import { useToast } from '../toast';
 import { PageHeader } from '../components/FilterBar';
@@ -13,31 +13,57 @@ import { ICONO_TERRITORIO } from './Territorios';
 // tamaño de negocio. Antes de crearlo se ve cuántos negocios tiene según el
 // DENUE (Cuantificar), por municipio y por giro, para ajustar sin esperar.
 // Al crearlo se van a su página, donde se importan por pasos.
+//
+// El mismo formulario edita uno que ya existe (menos el estado y el producto):
+// si cambia la región, los giros o el tamaño, al guardar se quitan los
+// negocios sin visitar que ya no entran y se traen los nuevos.
 
 const MAX_MUNICIPIOS = 30;
 const num = (n: number) => n.toLocaleString('es-MX');
 
 export function TerritorioNuevo() {
+  return <FormularioTerritorio />;
+}
+
+export function TerritorioEditar() {
+  const { id = '' } = useParams();
+  const [t, setT] = useState<TerritorioDetalle | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let vigente = true;
+    api.territorio(id).then((x) => { if (vigente) setT(x); }).catch((e) => { if (vigente) setError(e.message || 'No se pudo leer el territorio'); });
+    return () => { vigente = false; };
+  }, [id]);
+  if (error) return <div className="screen"><Aviso tono="error">{error} <Link to="/territorios">Volver a territorios</Link></Aviso></div>;
+  if (!t) return <div className="screen" style={{ color: '#8a978f', fontSize: 13 }}>Cargando territorio…</div>;
+  if (t.eliminando) return <div className="screen"><Aviso tono="error">Este territorio se está eliminando: ya no se puede editar. <Link to={`/territorios/${t.id}`}>Ver territorio</Link></Aviso></div>;
+  return <FormularioTerritorio inicial={t} />;
+}
+
+const mismos = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x) => b.includes(x));
+
+function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
   const { productos, vendedores, fProductos } = useFilters();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const editando = !!inicial;
 
   const [opciones, setOpciones] = useState<OpcionesTerritorio | null>(null);
   const [estados, setEstados] = useState<EstadoGeo[]>([]);
-  const [nombre, setNombre] = useState('');
-  const [nombreTocado, setNombreTocado] = useState(false);
-  const [productoId, setProductoId] = useState('');
-  const [ent, setEnt] = useState('');
+  const [nombre, setNombre] = useState(inicial?.nombre ?? '');
+  const [nombreTocado, setNombreTocado] = useState(editando);
+  const [productoId, setProductoId] = useState(inicial?.productoId ?? '');
+  const [ent, setEnt] = useState(inicial?.estado ?? '');
   const [municipiosEnt, setMunicipiosEnt] = useState<MunicipioGeo[]>([]);
   const [cargandoMun, setCargandoMun] = useState(false);
   const [buscarMun, setBuscarMun] = useState('');
-  const [elegidos, setElegidos] = useState<MunicipioRef[]>([]);
+  const [elegidos, setElegidos] = useState<MunicipioRef[]>(inicial?.municipios ?? []);
   const [contornos, setContornos] = useState<Record<string, ContornoGeo>>({});
-  const [recorte, setRecorte] = useState<ZonaPunto[] | null>(null);
+  const [recorte, setRecorte] = useState<ZonaPunto[] | null>(inicial?.recorte ?? null);
   const [dibujando, setDibujando] = useState(false);
-  const [giros, setGiros] = useState<string[]>([]);
-  const [estratos, setEstratos] = useState<number[]>([1]);
-  const [vendedorIds, setVendedorIds] = useState<string[]>([]);
+  const [giros, setGiros] = useState<string[]>(inicial?.giros ?? []);
+  const [estratos, setEstratos] = useState<number[]>(inicial?.estratos ?? [1]);
+  const [vendedorIds, setVendedorIds] = useState<string[]>(inicial?.vendedorIds ?? []);
   const [conteo, setConteo] = useState<ConteoTerritorio | null>(null);
   const [contando, setContando] = useState(false);
   const [errorConteo, setErrorConteo] = useState('');
@@ -59,7 +85,7 @@ export function TerritorioNuevo() {
   const producto = productos.find((p) => p.id === productoId);
   const girosDisponibles = useMemo(() => opciones?.giros.map((g) => g.giro) ?? [], [opciones]);
   useEffect(() => {
-    if (!opciones) return;
+    if (!opciones || editando) return;
     const delProducto = (producto?.giros ?? []).filter((g) => girosDisponibles.includes(g));
     setGiros(delProducto.length ? delProducto : girosDisponibles);
     setVendedorIds([]);
@@ -117,7 +143,23 @@ export function TerritorioNuevo() {
 
   const filtrados = municipiosEnt.filter((m) => !buscarMun.trim() || m.nombre.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
     .includes(buscarMun.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')));
-  const delProducto = vendedores.filter((v) => v.estado !== 'Baja' && v.productoId === productoId);
+  const delProducto = vendedores.filter((v) => (v.estado !== 'Baja' && v.productoId === productoId) || inicial?.vendedorIds.includes(v.id));
+
+  // Qué cambia en la búsqueda al editar (para avisar antes de guardar).
+  const recorteFinal = recorte && recorte.length >= 3 ? recorte : null;
+  const cambios = useMemo(() => {
+    if (!inicial) return null;
+    const antes = inicial.municipios.map((m) => m.cvegeo);
+    const ahora = elegidos.map((m) => m.cvegeo);
+    const sinMunicipios = inicial.municipios.filter((m) => !ahora.includes(m.cvegeo)).map((m) => m.nombre);
+    const sinGiros = inicial.giros.filter((g) => !giros.includes(g));
+    const sinEstratos = inicial.estratos.filter((e) => !estratos.includes(e));
+    const recorteCambia = JSON.stringify(inicial.recorte ?? null) !== JSON.stringify(recorteFinal);
+    const reduce = sinMunicipios.length > 0 || sinGiros.length > 0 || sinEstratos.length > 0 || (recorteCambia && recorteFinal != null);
+    const amplia = ahora.some((c) => !antes.includes(c)) || giros.some((g) => !inicial.giros.includes(g))
+      || estratos.some((e) => !inicial.estratos.includes(e)) || (recorteCambia && inicial.recorte != null);
+    return { sinMunicipios, sinGiros, sinEstratos, recorteCambia, reduce, amplia, busqueda: !mismos(antes, ahora) || !mismos(inicial.giros, giros) || !mismos(inicial.estratos, estratos) || recorteCambia };
+  }, [inicial, elegidos, giros, estratos, recorteFinal]);
 
   const recorteIncompleto = !!recorte && recorte.length < 3;
   const faltan = [
@@ -131,12 +173,22 @@ export function TerritorioNuevo() {
 
   const crear = async () => {
     if (faltan.length) return showToast(`Falta ${faltan.join(', ')}.`, 'error');
+    if (inicial && cambios?.reduce && !confirm('Se quitarán los negocios sin visitar que ya no entren en el territorio (los visitados se quedan). ¿Guardar los cambios?')) return;
     setCreando(true);
     try {
-      const t = await api.crearTerritorio({ nombre: nombre.trim(), productoId, municipios: elegidos, recorte: recorte && recorte.length >= 3 ? recorte : null, giros, estratos, vendedorIds });
+      if (inicial) {
+        const r = await api.editarTerritorio(inicial.id, {
+          nombre: nombre.trim(), vendedorIds,
+          ...(cambios?.busqueda ? { municipios: elegidos, recorte: recorteFinal, giros, estratos } : {}),
+        });
+        showToast(r.reimportar ? 'Cambios guardados: actualizando sus negocios…' : 'Cambios guardados');
+        navigate(`/territorios/${inicial.id}${r.reimportar ? '?importar=1' : ''}`);
+        return;
+      }
+      const t = await api.crearTerritorio({ nombre: nombre.trim(), productoId, municipios: elegidos, recorte: recorteFinal, giros, estratos, vendedorIds });
       navigate(`/territorios/${t.id}?importar=1`);
     } catch (e: any) {
-      showToast(e.message || 'No se pudo crear el territorio', 'error');
+      showToast(e.message || (inicial ? 'No se pudieron guardar los cambios' : 'No se pudo crear el territorio'), 'error');
       setCreando(false);
     }
   };
@@ -145,14 +197,19 @@ export function TerritorioNuevo() {
 
   return (
     <div className="screen">
-      <PageHeader icon={ICONO_TERRITORIO} title="Nuevo territorio" subtitle="Elige municipios completos y qué negocios traer del DENUE" />
+      <PageHeader
+        icon={ICONO_TERRITORIO} title={inicial ? `Editar: ${inicial.nombre}` : 'Nuevo territorio'}
+        subtitle={inicial ? 'Cambia sus municipios, giros, tamaño, recorte, vendedores o nombre' : 'Elige municipios completos y qué negocios traer del DENUE'}
+        right={inicial && <button style={boton.secundario} onClick={() => navigate(`/territorios/${inicial.id}`)}>Cancelar</button>}
+      />
       {opciones?.denue === false && <div style={{ marginBottom: 12 }}><Aviso tono="error">El DENUE no está configurado en el servidor (falta <code>DENUE_TOKEN</code>): no se pueden contar ni importar negocios.</Aviso></div>}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(340px, 410px) 1fr', gap: 16, alignItems: 'start' }}>
         <aside style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <Seccion n={1} titulo="Región">
             <label style={etiqueta}>Estado</label>
-            <select className="fsel" value={ent} onChange={(e) => cambiarEstado(e.target.value)} style={{ width: '100%' }}>
+            <select className="fsel" value={ent} onChange={(e) => cambiarEstado(e.target.value)} style={{ width: '100%' }} disabled={editando}
+              title={editando ? 'El estado no se cambia: para otro estado crea otro territorio' : undefined}>
               <option value="">Elige el estado…</option>
               {estados.map((e) => <option key={e.cve} value={e.cve}>{e.nombre}</option>)}
             </select>
@@ -233,7 +290,8 @@ export function TerritorioNuevo() {
 
           <Seccion n={3} titulo="Quién lo trabaja">
             <label style={etiqueta}>Producto</label>
-            <select className="fsel" value={productoId} onChange={(e) => setProductoId(e.target.value)} style={{ width: '100%' }}>
+            <select className="fsel" value={productoId} onChange={(e) => setProductoId(e.target.value)} style={{ width: '100%' }} disabled={editando}
+              title={editando ? 'El producto no se cambia: para otro producto crea otro territorio' : undefined}>
               {productos.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
             </select>
             <label style={{ ...etiqueta, marginTop: 12 }}>Vendedores</label>
@@ -252,12 +310,18 @@ export function TerritorioNuevo() {
               {contando ? 'Contando…' : conteo ? num(conteo.total) : '—'}
             </div>
             {errorConteo && <div style={{ fontSize: 12.5, color: '#a8322a' }}>{errorConteo}</div>}
-            <div style={{ fontSize: 12, color: '#8a978f', lineHeight: 1.5, marginTop: 4 }}>
+            {cambios?.busqueda && <CambiosBusqueda cambios={cambios} />}
+            {inicial && !cambios?.busqueda && (
+              <div style={{ fontSize: 12, color: '#8a978f', lineHeight: 1.5, marginTop: 4 }}>
+                Hoy tiene {num(inicial.total)} negocios. Si solo cambias el nombre o los vendedores, sus negocios no cambian.
+              </div>
+            )}
+            {!inicial && <div style={{ fontSize: 12, color: '#8a978f', lineHeight: 1.5, marginTop: 4 }}>
               Se traerán menos: al importar se quitan cadenas y franquicias, los que ya trabaja algún vendedor, los que ya están en otro territorio{recorte ? ', los que quedan fuera del recorte' : ''} y los que no tienen ubicación.
-            </div>
+            </div>}
             <button style={{ ...boton.primario, width: '100%', marginTop: 12, opacity: faltan.length || creando ? 0.55 : 1 }} disabled={creando} onClick={crear}
               title={faltan.length ? `Falta ${faltan.join(', ')}` : undefined}>
-              {creando ? 'Creando…' : 'Crear territorio e importar negocios'}
+              {creando ? (inicial ? 'Guardando…' : 'Creando…') : inicial ? (cambios?.busqueda ? 'Guardar y actualizar negocios' : 'Guardar cambios') : 'Crear territorio e importar negocios'}
             </button>
             {faltan.length > 0 && <div style={{ fontSize: 12, color: '#94500f', marginTop: 6 }}>Falta {faltan.join(', ')}.</div>}
           </div>
@@ -275,6 +339,23 @@ export function TerritorioNuevo() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function CambiosBusqueda({ cambios }: { cambios: { sinMunicipios: string[]; sinGiros: string[]; sinEstratos: number[]; recorteCambia: boolean; reduce: boolean; amplia: boolean } }) {
+  const quitar = [
+    cambios.sinMunicipios.length > 0 && `de ${cambios.sinMunicipios.join(', ')}`,
+    cambios.sinGiros.length > 0 && `de ${cambios.sinGiros.join(', ')}`,
+    cambios.sinEstratos.length > 0 && 'de los tamaños que quitaste',
+    cambios.recorteCambia && 'que queden fuera del recorte',
+  ].filter(Boolean) as string[];
+  return (
+    <div style={{ fontSize: 12.5, color: '#3a4a41', lineHeight: 1.5, marginTop: 8, background: '#f6f8f6', borderRadius: 8, padding: '8px 10px' }}>
+      <div style={{ fontWeight: 600, marginBottom: 2 }}>Al guardar:</div>
+      {cambios.reduce && quitar.length > 0 && <div>• Se quitan los negocios sin visitar {quitar.join(', ')}.</div>}
+      {cambios.amplia && <div>• Se traen del DENUE los negocios que ahora entran (los que ya tiene no se repiten).</div>}
+      <div style={{ color: '#6f7d75' }}>• Los ya visitados se quedan, con quien los visitó.</div>
     </div>
   );
 }

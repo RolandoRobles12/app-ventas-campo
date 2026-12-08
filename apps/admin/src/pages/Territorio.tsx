@@ -38,6 +38,7 @@ export function Territorio() {
   const [zonas, setZonas] = useState<ZonaRestringida[]>([]);
   const [editando, setEditando] = useState(false);
   const [encuadrar, setEncuadrar] = useState(0);
+  const [eliminar, setEliminar] = useState(false);
   const vivo = useRef(true);
   // Se vuelve a poner en true al montar: en desarrollo React monta, desmonta y vuelve a montar,
   // y si solo se apagara aquí la página se quedaría para siempre en "Cargando territorio…".
@@ -151,8 +152,13 @@ export function Territorio() {
         right={
           <div style={{ display: 'flex', gap: 8 }}>
             <button style={boton.secundario} onClick={() => navigate('/territorios')}>← Territorios</button>
-            <button style={boton.secundario} onClick={() => setEditando(true)}>Editar</button>
-            <button style={t.activo ? boton.suave : boton.primario} onClick={cambiarActivo}>{t.activo ? 'Pausar' : 'Activar'}</button>
+            {!t.eliminando && <>
+              <button style={{ ...boton.secundario, opacity: importando ? 0.55 : 1 }} disabled={importando} title={importando ? 'Espera a que termine la importación' : undefined}
+                onClick={() => navigate(`/territorios/${id}/editar`)}>Editar</button>
+              <button style={t.activo ? boton.suave : boton.primario} onClick={cambiarActivo}>{t.activo ? 'Pausar' : 'Activar'}</button>
+              <button style={{ ...boton.peligro, opacity: importando ? 0.55 : 1 }} disabled={importando} title={importando ? 'Espera a que termine la importación' : undefined}
+                onClick={() => setEliminar(true)}>Eliminar</button>
+            </>}
           </div>
         }
       />
@@ -164,23 +170,35 @@ export function Territorio() {
         <span>· {t.estratos.map((e) => ESTRATOS[e]).join(', ')} personas</span>
       </div>
 
-      {imp.estado !== 'lista' && (
+      {t.eliminando && (
+        <div style={{ marginBottom: 14 }}>
+          <Aviso tono="error" accion={<button style={boton.primario} onClick={() => setEliminar(true)}>Terminar de eliminar</button>}>
+            <div style={{ fontWeight: 600 }}>La eliminación de este territorio quedó a medias.</div>
+            <div style={{ fontSize: 12.5 }}>Ya no les sale a los vendedores. Termina de eliminarlo para borrar los negocios que le quedan.</div>
+          </Aviso>
+        </div>
+      )}
+
+      {imp.estado !== 'lista' && !t.eliminando && (
         <div style={{ marginBottom: 14 }}>
           <Aviso
             tono={imp.error && !importando ? 'error' : 'info'}
             accion={!importando && (
-              <button style={boton.primario} onClick={importar}>{imp.estado === 'pendiente' ? 'Importar negocios' : imp.error ? 'Reintentar' : 'Continuar importación'}</button>
+              <button style={boton.primario} onClick={importar}>{imp.estado === 'pendiente' ? (imp.depurados != null ? 'Actualizar negocios' : 'Importar negocios') : imp.error ? 'Reintentar' : 'Continuar importación'}</button>
             )}
           >
             <div style={{ fontWeight: 600 }}>
-              {importando ? 'Importando negocios del DENUE… no cierres esta página.' : imp.estado === 'pendiente' ? 'Aún no se traen sus negocios.' : imp.error ? 'La importación se detuvo.' : 'La importación quedó a medias.'}
+              {importando
+                ? (imp.depurar ? 'Quitando los negocios sin visitar que ya no entran… no cierres esta página.' : 'Importando negocios del DENUE… no cierres esta página.')
+                : imp.depurados != null && imp.estado === 'pendiente' ? 'Cambiaste el territorio: falta actualizar sus negocios.'
+                  : imp.estado === 'pendiente' ? 'Aún no se traen sus negocios.' : imp.error ? 'La importación se detuvo.' : 'La importación quedó a medias.'}
             </div>
             {imp.error && !importando && <div style={{ fontSize: 12.5 }}>{imp.error}. Lo avanzado se guardó: al reintentar sigue donde se quedó.</div>}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8 }}>
               <span style={{ flex: 1, maxWidth: 420, height: 8, borderRadius: 4, background: 'rgba(255,255,255,.7)', overflow: 'hidden' }}>
                 <span style={{ display: 'block', height: '100%', width: `${s.pct ?? 0}%`, background: '#2a6fdb', transition: 'width .4s' }} />
               </span>
-              <span style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}>{s.pct ?? 0}% · {num(imp.creados)} negocios agregados</span>
+              <span style={{ fontSize: 12.5, fontVariantNumeric: 'tabular-nums' }}>{s.pct ?? 0}% · {num(imp.creados)} negocios agregados{imp.depurados ? ` · ${num(imp.depurados)} quitados por el cambio` : ''}</span>
             </div>
           </Aviso>
         </div>
@@ -249,6 +267,7 @@ export function Territorio() {
         </Card>
       </div>
 
+      {eliminar && <EliminarTerritorio t={t} onClose={() => setEliminar(false)} onEliminado={() => { showToast('Territorio eliminado'); navigate('/territorios'); }} />}
       {editando && <EditarTerritorio t={t} onClose={() => setEditando(false)} onGuardado={(r) => { setT({ ...t, ...r }); setEditando(false); cargar(); }} />}
     </div>
   );
@@ -275,7 +294,7 @@ function EditarTerritorio({ t, onClose, onGuardado }: { t: TerritorioDetalle; on
   const quitados = t.vendedorIds.filter((x) => !vendedorIds.includes(x)).length;
   return (
     <Modal
-      titulo="Editar territorio" subtitulo="La región y los giros quedan fijos; para cambiarlos crea otro territorio." onClose={onClose}
+      titulo="Vendedores y nombre" subtitulo="Para cambiar municipios, giros o recorte usa Editar, arriba." onClose={onClose}
       pie={<>
         <button style={boton.secundario} onClick={onClose}>Cancelar</button>
         <button style={{ ...boton.primario, opacity: guardando ? 0.6 : 1 }} disabled={guardando} onClick={guardar}>{guardando ? 'Guardando…' : 'Guardar'}</button>
@@ -286,6 +305,66 @@ function EditarTerritorio({ t, onClose, onGuardado }: { t: TerritorioDetalle; on
       <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: '#3a4a41', margin: '14px 0 6px' }}>Vendedores</label>
       <MultiSelectDropdown label="Vendedores" placeholder="Elige vendedores" options={opciones.map((v) => ({ value: v.id, label: v.nombre }))} selected={vendedorIds} onChange={setVendedorIds} />
       {quitados > 0 && <div style={{ fontSize: 12.5, color: '#94500f', marginTop: 8 }}>A quien quites ya no le saldrán estos negocios. Lo que ya visitó sigue siendo suyo.</div>}
+    </Modal>
+  );
+}
+
+// Eliminar: pide confirmación y luego borra por pasos (un territorio puede
+// tener decenas de miles de negocios). Si se interrumpe, el territorio queda
+// marcado y desde su página se termina.
+function EliminarTerritorio({ t, onClose, onEliminado }: { t: TerritorioDetalle; onClose: () => void; onEliminado: () => void }) {
+  const { showToast } = useToast();
+  const [corriendo, setCorriendo] = useState(false);
+  const [quedan, setQuedan] = useState<number | null>(null);
+  const abierto = useRef(true);
+  useEffect(() => {
+    abierto.current = true;
+    return () => { abierto.current = false; };
+  }, []);
+  const vendedoresCon = t.vendedorIds.length;
+
+  const eliminar = async () => {
+    setCorriendo(true);
+    let fallos = 0;
+    while (abierto.current) {
+      try {
+        const r = await api.eliminarTerritorio(t.id);
+        if (r.eliminado) { onEliminado(); return; }
+        setQuedan(r.quedan);
+        fallos = 0;
+      } catch (e: any) {
+        if (++fallos >= REINTENTOS) {
+          showToast(`${e.message || 'No se pudo eliminar'}. Lo avanzado se guardó: vuelve a intentarlo.`, 'error');
+          if (abierto.current) setCorriendo(false);
+          return;
+        }
+        await new Promise((res) => setTimeout(res, 2000 * fallos));
+      }
+    }
+  };
+
+  return (
+    <Modal
+      titulo={`¿Eliminar «${t.nombre}»?`} onClose={corriendo ? () => {} : onClose}
+      pie={corriendo ? undefined : <>
+        <button style={boton.secundario} onClick={onClose}>Cancelar</button>
+        <button style={{ ...boton.primario, background: '#a8322a' }} onClick={eliminar}>{t.eliminando ? 'Terminar de eliminar' : 'Eliminar territorio'}</button>
+      </>}
+    >
+      {corriendo ? (
+        <div style={{ fontSize: 13.5, color: '#3a4a41', lineHeight: 1.6 }}>
+          <div style={{ fontWeight: 600 }}>Eliminando… no cierres esta página.</div>
+          <div style={{ color: '#6f7d75' }}>{quedan == null ? 'Quitando sus negocios.' : `Quedan ${num(quedan)} negocios por borrar.`}</div>
+        </div>
+      ) : (
+        <div style={{ fontSize: 13.5, color: '#3a4a41', lineHeight: 1.6 }}>
+          <div>No se puede deshacer:</div>
+          <div>• Se borran sus {num(t.total)} negocios; los {num(Math.max(0, t.total - t.visitados))} sin visitar ya no les saldrán a nadie.</div>
+          {vendedoresCon > 0 && <div>• {vendedoresCon === 1 ? 'Su vendedor deja de tenerlo; si no tiene otro territorio, se queda sin negocios cerca.' : `Sus ${vendedoresCon} vendedores dejan de tenerlo; quien no tenga otro territorio se queda sin negocios cerca.`}</div>}
+          <div style={{ color: '#6f7d75' }}>• Se conservan las visitas y los {num(t.visitados)} negocios ya visitados: siguen en la lista de quien los visitó.</div>
+          <div style={{ color: '#6f7d75', marginTop: 6 }}>Si solo quieres que deje de salirles por un tiempo, mejor usa <b>Pausar</b>.</div>
+        </div>
+      )}
     </Modal>
   );
 }

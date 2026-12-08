@@ -27,6 +27,9 @@ export interface LeadDoc {
   giro: string;
   claseActividad: string | null;
   estrato: string | null;
+  // Estrato del DENUE con el que se importó (1 a 7). Los importados antes no
+  // lo tienen: se deduce del texto de `estrato`.
+  estratoNum?: number;
   telefono: string | null;
   lat: number | null;
   lng: number | null;
@@ -54,6 +57,12 @@ export interface ImportacionTerritorio {
   calidad: number;
   error: string | null;
   actualizadoEn: Timestamp | null;
+  // Al editar la región, los giros o el tamaño: antes de importar se quitan
+  // los negocios sin visitar que ya no entran. Cursor (id del último revisado)
+  // y cuántos se quitaron.
+  depurar?: boolean;
+  depurarDespues?: string | null;
+  depurados?: number;
 }
 
 export interface TerritorioDoc {
@@ -66,6 +75,11 @@ export interface TerritorioDoc {
   estratos: number[];
   vendedorIds: string[];
   activo: boolean;
+  // Se está eliminando (por pasos): ya no le sale a nadie y no se edita.
+  eliminando?: boolean;
+  // Sube cada vez que cambia la búsqueda; un paso de importación que empezó
+  // con otra versión no pisa el avance nuevo.
+  busquedaVersion?: number;
   importacion: ImportacionTerritorio;
   // Contadores que se mantienen al importar y al visitar.
   total: number;

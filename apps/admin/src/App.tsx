@@ -10,7 +10,7 @@ import { EnVivo } from './pages/EnVivo';
 import { Visitas } from './pages/Visitas';
 import { Llamadas } from './pages/Llamadas';
 import { Territorios } from './pages/Territorios';
-import { TerritorioNuevo } from './pages/TerritorioNuevo';
+import { TerritorioEditar, TerritorioNuevo } from './pages/TerritorioNuevo';
 import { Territorio } from './pages/Territorio';
 import { ZonasVendedor } from './pages/ZonasVendedor';
 import { Equipo } from './pages/Equipo';
@@ -40,6 +40,7 @@ function AppShell() {
             <Route path="/territorios" element={<Territorios />} />
             <Route path="/territorios/nuevo" element={<TerritorioNuevo />} />
             <Route path="/territorios/:id" element={<Territorio />} />
+            <Route path="/territorios/:id/editar" element={<TerritorioEditar />} />
             <Route path="/zonas/:vendedorId" element={<ZonasVendedor />} />
             <Route path="/rutas/*" element={<Navigate to="/territorios" replace />} />
             <Route path="/equipo" element={<Equipo />} />

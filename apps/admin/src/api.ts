@@ -61,10 +61,12 @@ export interface ImportacionTerritorio {
   tarea: number; registro: number; tareas: number; recibidos: number; creados: number;
   enOtroTerritorio: number; yaTrabajados: number; fueraDelRecorte: number; calidad: number;
   error: string | null; actualizadoEn: string | null;
+  // Tras editar la búsqueda: se están quitando los que ya no entran.
+  depurar?: boolean; depurados?: number;
 }
 export interface Territorio {
   id: string; nombre: string; productoId: string; estado: string; municipios: MunicipioRef[];
-  recorte: ZonaPunto[] | null; giros: string[]; estratos: number[]; vendedorIds: string[]; activo: boolean;
+  recorte: ZonaPunto[] | null; giros: string[]; estratos: number[]; vendedorIds: string[]; activo: boolean; eliminando: boolean;
   total: number; visitados: number; importacion: ImportacionTerritorio; createdAt: string;
 }
 export interface TerritorioDetalle extends Territorio { porVendedor: { vendedorId: string; visitados: number }[] }
@@ -364,8 +366,10 @@ export const api = {
   contornoGeo: (cvegeo: string) => req<ContornoGeo>(`/territorios/geo/contorno/${cvegeo}`),
   contarTerritorio: (data: Pick<TerritorioNuevo, 'municipios' | 'giros' | 'estratos'>) => req<ConteoTerritorio>('/territorios/contar', post(data)),
   crearTerritorio: (data: TerritorioNuevo) => req<Territorio>('/territorios', post(data)),
-  editarTerritorio: (id: string, data: { nombre?: string; vendedorIds?: string[]; activo?: boolean }) =>
-    req<Territorio>(`/territorios/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  editarTerritorio: (id: string, data: Partial<Pick<Territorio, 'nombre' | 'vendedorIds' | 'activo' | 'municipios' | 'recorte' | 'giros' | 'estratos'>>) =>
+    req<TerritorioDetalle & { reimportar: boolean }>(`/territorios/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  // Un paso: repetir hasta `eliminado`.
+  eliminarTerritorio: (id: string) => req<{ eliminado: boolean; borrados: number; quedan: number }>(`/territorios/${id}`, { method: 'DELETE' }),
   importarTerritorio: (id: string) => req<Territorio>(`/territorios/${id}/importar`, post()),
   puntosTerritorio: (id: string, despues?: string | null) =>
     req<{ puntos: [number, number, number][]; ids: string[]; siguiente: string | null }>(`/territorios/${id}/puntos${qs({ despues })}`),

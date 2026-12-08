@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, Timestamp } from '../db.js';
+import { db, FieldValue, Timestamp } from '../db.js';
 import { chunkArray } from '../firestore-helpers.js';
 import { isDenueConfigured, puntoEnPoligono, type PuntoGeo } from '../integrations/denue.js';
 import { ESTRATOS, GIROS_CON_SCIAN, SCIAN_POR_GIRO, TAMANO_PAGINA, cuantificar, paginaArea } from '../integrations/denueArea.js';
@@ -16,8 +16,11 @@ import {
 //   POST /contar             → cuántos negocios hay (antes de crear)
 //   GET  /  · GET /:id       → lista y detalle con avance
 //   POST /                   → crea (sin importar todavía)
-//   PATCH /:id               → nombre, vendedores, activo
+//   PATCH /:id               → nombre, vendedores, activo; y la búsqueda
+//                              (municipios, giros, tamaño, recorte): entonces
+//                              se vuelve a importar
 //   POST /:id/importar       → un paso de la importación (el admin lo repite)
+//   DELETE /:id              → un paso de la eliminación (el admin lo repite)
 //   GET  /:id/puntos         → coordenadas de sus negocios, por páginas (mapa)
 export const territoriosRouter = Router();
 
@@ -27,6 +30,7 @@ const ESCRITURAS_POR_LOTE = 400;
 // en Cloud Functions (sin trabajo en segundo plano) y se puede retomar.
 const PASO_MS = 18_000;
 const PUNTOS_POR_PAGINA = 5000;
+const LEADS_POR_REVISION = 1000;
 
 const bad = (res: import('express').Response, message: string, error = 'INVALIDO') => res.status(400).json({ error, message });
 
@@ -99,7 +103,7 @@ function tareasDe(t: Pick<TerritorioDoc, 'municipios' | 'giros' | 'estratos'>) {
 function shape(id: string, t: TerritorioDoc) {
   return {
     id, nombre: t.nombre, productoId: t.productoId, estado: t.estado, municipios: t.municipios, recorte: t.recorte,
-    giros: t.giros, estratos: t.estratos, vendedorIds: t.vendedorIds, activo: t.activo,
+    giros: t.giros, estratos: t.estratos, vendedorIds: t.vendedorIds, activo: t.activo, eliminando: !!t.eliminando,
     total: t.total, visitados: t.visitados,
     importacion: { ...t.importacion, actualizadoEn: t.importacion.actualizadoEn?.toDate().toISOString() ?? null },
     createdAt: t.createdAt.toDate().toISOString(),
@@ -147,9 +151,13 @@ territoriosRouter.get('/:id', async (req, res) => {
   res.json({ ...shape(req.params.id, t), porVendedor });
 });
 
+const mismos = <T,>(a: T[], b: T[]) => a.length === b.length && a.every((x) => b.includes(x));
+
 territoriosRouter.patch('/:id', async (req, res) => {
   const ref = db.collection(COL_TERRITORIOS).doc(req.params.id);
-  if (!(await ref.get()).exists) return res.status(404).json({ error: 'NOT_FOUND', message: 'No existe ese territorio.' });
+  const t = await leer(req.params.id);
+  if (!t) return res.status(404).json({ error: 'NOT_FOUND', message: 'No existe ese territorio.' });
+  if (t.eliminando) return res.status(409).json({ error: 'ELIMINANDO', message: 'Este territorio se está eliminando.' });
   const cambios: Partial<TerritorioDoc> = {};
   if (typeof req.body?.nombre === 'string') {
     const n = req.body.nombre.trim().slice(0, 80);
@@ -158,10 +166,55 @@ territoriosRouter.patch('/:id', async (req, res) => {
   }
   if (Array.isArray(req.body?.vendedorIds)) cambios.vendedorIds = [...new Set((req.body.vendedorIds as unknown[]).filter((x): x is string => typeof x === 'string'))];
   if (typeof req.body?.activo === 'boolean') cambios.activo = req.body.activo;
-  await ref.update(cambios);
-  const t = (await ref.get()).data() as TerritorioDoc;
-  res.json(shape(ref.id, t));
+
+  // La búsqueda: si cambia, se quitan los negocios sin visitar que ya no
+  // entran y, si ahora abarca más, se vuelve a importar (los que ya están no
+  // se repiten). El producto no cambia: de él depende el id de cada negocio.
+  let reimportar = false;
+  if (req.body?.municipios !== undefined) {
+    const b = leerBusqueda(req.body);
+    if (typeof b === 'string') return bad(res, b);
+    if (b.municipios[0].cvegeo.slice(0, 2) !== t.estado) return bad(res, 'Los municipios deben ser del mismo estado del territorio.');
+    const recorte = leerRecorte(req.body?.recorte);
+    if (typeof recorte === 'string') return bad(res, recorte);
+    const antes = t.municipios.map((m) => m.cvegeo);
+    const ahora = b.municipios.map((m) => m.cvegeo);
+    const recorteIgual = JSON.stringify(t.recorte ?? null) === JSON.stringify(recorte);
+    const cambia = !mismos(antes, ahora) || !mismos(t.giros, b.giros) || !mismos(t.estratos, b.estratos) || !recorteIgual;
+    if (cambia) {
+      // Abarca más si entra un municipio, giro o tamaño nuevo, o cambia el
+      // recorte (salvo que solo se haya puesto donde no había).
+      const amplia = ahora.some((c) => !antes.includes(c)) || b.giros.some((g) => !t.giros.includes(g))
+        || b.estratos.some((e) => !t.estratos.includes(e)) || (!recorteIgual && t.recorte != null);
+      const pendiente = t.importacion.estado !== 'lista';
+      const tareas = tareasDe(b).length;
+      cambios.municipios = b.municipios;
+      cambios.giros = b.giros;
+      cambios.estratos = b.estratos;
+      cambios.recorte = recorte;
+      cambios.busquedaVersion = (t.busquedaVersion ?? 0) + 1;
+      cambios.importacion = amplia || pendiente
+        ? { ...importacionInicial(tareas), depurar: true, depurarDespues: null, depurados: 0 }
+        // Solo se reduce: basta con quitar lo que ya no entra.
+        : { ...t.importacion, estado: 'pendiente', tareas, tarea: tareas, registro: 1, error: null, depurar: true, depurarDespues: null, depurados: 0 };
+      reimportar = true;
+    }
+  }
+  if (Object.keys(cambios).length) await ref.update(cambios);
+  res.json({ ...shape(ref.id, { ...t, ...cambios }), reimportar });
 });
+
+// ¿Un negocio ya importado sigue entrando en la búsqueda del territorio?
+const ESTRATO_POR_TEXTO = new Map(Object.entries(ESTRATOS).map(([n, txt]) => [txt.toLowerCase(), Number(n)]));
+function sigueEntrando(l: Pick<LeadDoc, 'municipio' | 'giro' | 'estrato' | 'estratoNum' | 'lat' | 'lng'>, t: TerritorioDoc): boolean {
+  if (!t.municipios.some((m) => m.cvegeo === l.municipio)) return false;
+  if (!t.giros.includes(l.giro)) return false;
+  const estrato = l.estratoNum ?? (l.estrato ? ESTRATO_POR_TEXTO.get(l.estrato.trim().toLowerCase()) : undefined);
+  // Si no se sabe su tamaño, se queda.
+  if (estrato != null && !t.estratos.includes(estrato)) return false;
+  if (t.recorte && (l.lat == null || l.lng == null || !puntoEnPoligono({ lat: l.lat, lng: l.lng }, t.recorte))) return false;
+  return true;
+}
 
 // Un paso de la importación. El admin lo llama una y otra vez (con una barra
 // de avance) hasta que `importacion.estado` sea "lista". Si se cierra la
@@ -170,16 +223,44 @@ territoriosRouter.post('/:id/importar', async (req, res) => {
   const ref = db.collection(COL_TERRITORIOS).doc(req.params.id);
   const t = await leer(req.params.id);
   if (!t) return res.status(404).json({ error: 'NOT_FOUND', message: 'No existe ese territorio.' });
+  if (t.eliminando) return res.status(409).json({ error: 'ELIMINANDO', message: 'Este territorio se está eliminando.' });
   if (t.importacion.estado === 'lista') return res.json(shape(ref.id, t));
-  if (!isDenueConfigured()) return res.status(501).json({ error: 'DENUE_NOT_CONFIGURED', message: 'El DENUE no está configurado en el servidor (falta DENUE_TOKEN).' });
 
   const tareas = tareasDe(t);
   const imp: ImportacionTerritorio = { ...t.importacion, estado: 'importando', tareas: tareas.length, error: null };
-  const trabajados = await negociosTrabajados(t.productoId);
+  const version = t.busquedaVersion ?? 0;
   const inicio = Date.now();
   let creados = 0;
+  let quitados = 0;
   try {
-    while (imp.tarea < tareas.length && Date.now() - inicio < PASO_MS) {
+    // Primero, tras editar: quitar los negocios sin visitar que ya no entran.
+    while (imp.depurar && Date.now() - inicio < PASO_MS) {
+      let q = db.collection(COL_LEADS).where('territorioId', '==', ref.id).orderBy('__name__')
+        .select('estado', 'municipio', 'giro', 'estrato', 'estratoNum', 'lat', 'lng').limit(LEADS_POR_REVISION);
+      if (imp.depurarDespues) q = q.startAfter(db.collection(COL_LEADS).doc(imp.depurarDespues));
+      const snap = await q.get();
+      const fuera = snap.docs.filter((d) => d.get('estado') === 'disponible' && !sigueEntrando(d.data() as LeadDoc, t));
+      for (const lote of chunkArray(fuera, ESCRITURAS_POR_LOTE)) {
+        const batch = db.batch();
+        // Si un vendedor lo visitó mientras tanto, el lote falla y el
+        // siguiente paso lo vuelve a revisar ya como visitado.
+        for (const d of lote) batch.delete(d.ref, { lastUpdateTime: d.updateTime });
+        await batch.commit();
+        quitados += lote.length;
+        imp.depurados = (imp.depurados ?? 0) + lote.length;
+      }
+      if (snap.size < LEADS_POR_REVISION) { imp.depurar = false; imp.depurarDespues = null; }
+      else imp.depurarDespues = snap.docs[snap.size - 1].id;
+    }
+
+    if (!imp.depurar && imp.tarea < tareas.length && !isDenueConfigured()) {
+      throw Object.assign(new Error('El DENUE no está configurado en el servidor (falta DENUE_TOKEN).'), { sinDenue: true });
+    }
+    const trabajados = !imp.depurar && imp.tarea < tareas.length ? await negociosTrabajados(t.productoId) : new Set<string>();
+    while (!imp.depurar && imp.tarea < tareas.length && Date.now() - inicio < PASO_MS) {
+      // Si mientras tanto lo editaron o lo están eliminando, este paso se detiene.
+      const ahora = (await ref.get()).data() as TerritorioDoc | undefined;
+      if (!ahora || ahora.eliminando || (ahora.busquedaVersion ?? 0) !== version) break;
       const tarea = tareas[imp.tarea];
       const { negocios, recibidos, descartadosCalidad } = await paginaArea({
         area: { ent: tarea.cvegeo.slice(0, 2), mun: tarea.cvegeo.slice(2) }, scian: tarea.scian, estrato: tarea.estrato, giro: tarea.giro, inicio: imp.registro,
@@ -208,6 +289,7 @@ territoriosRouter.post('/:id/importar', async (req, res) => {
           const lead: LeadDoc = {
             territorioId: ref.id, productoId: t.productoId, negocioId: n.negocioId, denueId: n.denueId,
             nombre: n.nombre, direccion: n.direccion, giro: n.giro, claseActividad: n.claseActividad, estrato: n.estrato,
+            estratoNum: tarea.estrato,
             telefono: n.telefono, lat: n.lat, lng: n.lng, geohash: geohashDe(n.lat, n.lng), municipio: n.municipio,
             estado: 'disponible', visitadoPor: null, visitadoEn: null, prospectoId: null, createdAt: ahora,
           };
@@ -221,15 +303,54 @@ territoriosRouter.post('/:id/importar', async (req, res) => {
       // Página incompleta (o vacía): esa consulta ya no tiene más.
       if (recibidos < TAMANO_PAGINA) { imp.tarea++; imp.registro = 1; } else imp.registro += recibidos;
     }
-    if (imp.tarea >= tareas.length) imp.estado = 'lista';
+    if (!imp.depurar && imp.tarea >= tareas.length) imp.estado = 'lista';
   } catch (err: any) {
+    if (err?.sinDenue && !creados && !quitados) return res.status(501).json({ error: 'DENUE_NOT_CONFIGURED', message: err.message });
     // Se guarda lo avanzado; el siguiente paso reintenta la misma página.
     imp.error = err?.message || 'Error consultando el DENUE';
     console.error(`Importación del territorio ${ref.id}:`, imp.error);
   }
   imp.actualizadoEn = Timestamp.now();
-  await ref.update({ importacion: imp, total: (t.total ?? 0) + creados });
-  res.json(shape(ref.id, { ...t, importacion: imp, total: (t.total ?? 0) + creados }));
+  // El total siempre se ajusta; el avance solo si nadie cambió la búsqueda
+  // (o lo empezó a eliminar) mientras corría este paso.
+  const final = await db.runTransaction(async (tx) => {
+    const d = await tx.get(ref);
+    if (!d.exists) return null;
+    const actual = d.data() as TerritorioDoc;
+    const vigente = !actual.eliminando && (actual.busquedaVersion ?? 0) === version;
+    const cambios: Record<string, unknown> = { total: FieldValue.increment(creados - quitados) };
+    if (vigente) cambios.importacion = imp;
+    tx.update(ref, cambios);
+    return { ...actual, ...(vigente ? { importacion: imp } : {}), total: (actual.total ?? 0) + creados - quitados };
+  });
+  if (!final) return res.status(404).json({ error: 'NOT_FOUND', message: 'Ese territorio ya no existe.' });
+  res.json(shape(ref.id, final));
+});
+
+// Un paso de la eliminación: primero deja de salirle a los vendedores, luego
+// se borran sus negocios por tandas y al final el territorio. El admin lo
+// llama hasta que responda `eliminado`. Las visitas y los prospectos que ya
+// tomó cada vendedor se conservan (son suyos, no del territorio).
+territoriosRouter.delete('/:id', async (req, res) => {
+  const ref = db.collection(COL_TERRITORIOS).doc(req.params.id);
+  const t = await leer(req.params.id);
+  if (!t) return res.json({ eliminado: true, borrados: 0, quedan: 0 });
+  if (!t.eliminando) await ref.update({ eliminando: true, activo: false });
+  const inicio = Date.now();
+  let borrados = 0;
+  while (Date.now() - inicio < PASO_MS) {
+    const snap = await db.collection(COL_LEADS).where('territorioId', '==', ref.id).select().limit(ESCRITURAS_POR_LOTE).get();
+    if (snap.empty) {
+      await ref.delete();
+      return res.json({ eliminado: true, borrados, quedan: 0 });
+    }
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+    borrados += snap.size;
+  }
+  const quedan = (await db.collection(COL_LEADS).where('territorioId', '==', ref.id).count().get()).data().count;
+  res.json({ eliminado: false, borrados, quedan });
 });
 
 // Coordenadas de los negocios del territorio, compactas y por páginas, para
