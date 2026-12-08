@@ -34,7 +34,7 @@ export function Mapa() {
   const navigate = useNavigate();
   const cambios = useCambiosDeRuta();
   const [lista, setLista] = useState<Prospecto[]>(() => (vendedor ? rutaEnCache(vendedor.id) ?? [] : []));
-  const [area, setArea] = useState<{ puntos: [number, number][]; ids: string[] } | null>(null);
+  const [area, setArea] = useState<{ puntos: [number, number][]; ids: string[]; sinTerritorio?: boolean } | null>(null);
   const [lejos, setLejos] = useState(false);
   const [cargandoArea, setCargandoArea] = useState(false);
   const [seleccion, setSeleccion] = useState<Parada | null>(null);
@@ -189,10 +189,10 @@ export function Mapa() {
         )}
       </div>
 
-      {(lejos || error) && (
+      {(lejos || error || area?.sinTerritorio) && (
         <div style={{ position: 'absolute', top: 70, left: 14, right: 14, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
           <span style={{ background: '#163d2a', color: '#fff', borderRadius: 12, padding: '9px 14px', fontSize: 14, fontWeight: 700, boxShadow: '0 4px 12px rgba(0,0,0,.2)' }}>
-            {error || 'Acerca el mapa para ver todos los negocios del territorio de esta zona'}
+            {error || (area?.sinTerritorio ? 'No tienes un territorio activo: aquí solo salen tus negocios. Avísale a tu líder.' : 'Acerca el mapa para ver todos los negocios del territorio de esta zona')}
           </span>
         </div>
       )}

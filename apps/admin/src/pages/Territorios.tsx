@@ -30,7 +30,10 @@ export function estadoImportacion(t: Territorio): { texto: string; color: string
   const i = t.importacion;
   const pct = i.tareas ? Math.round((i.tarea / i.tareas) * 100) : 0;
   if (t.eliminando) return { texto: 'Eliminándose', color: '#a8322a', fondo: '#fbe3e0', pct: null };
-  if (!t.activo) return { texto: 'Pausado', color: '#5a665f', fondo: '#eef2ee', pct: null };
+  if (!t.activo) {
+    const falta = t.importacion.estado === 'lista' ? '' : t.importacion.estado === 'pendiente' && !t.total ? ' · sin importar' : ' · importación a medias';
+    return { texto: `Pausado${falta}`, color: falta ? '#94500f' : '#5a665f', fondo: falta ? '#fdecdb' : '#eef2ee', pct: null };
+  }
   if (i.estado === 'lista') return { texto: 'Activo', color: '#1c7a4f', fondo: '#dcf1e5', pct: null };
   if (i.error) return { texto: 'Importación detenida', color: '#a8322a', fondo: '#fbe3e0', pct };
   if (i.depurar) return { texto: 'Actualizando', color: '#1d4f8f', fondo: '#e2ecfb', pct: 0 };

@@ -91,10 +91,12 @@ export interface TerritorioDoc {
 export const idLead = (productoId: string, denueId: string) => `${productoId}_${denueId}`;
 export const geohashDe = (lat: number | null, lng: number | null) => (lat != null && lng != null ? geohashForLocation([lat, lng]) : null);
 
-// Territorios activos donde trabaja un vendedor.
+// Territorios activos donde trabaja un vendedor. El filtro de activos va
+// aquí y no en la consulta: así no depende de un índice compuesto (un
+// vendedor tiene pocos territorios).
 export async function territoriosDeVendedor(vendedorId: string): Promise<string[]> {
-  const snap = await db.collection(COL_TERRITORIOS).where('vendedorIds', 'array-contains', vendedorId).where('activo', '==', true).select().get();
-  return snap.docs.map((d) => d.id);
+  const snap = await db.collection(COL_TERRITORIOS).where('vendedorIds', 'array-contains', vendedorId).select('activo').get();
+  return snap.docs.filter((d) => d.get('activo') === true).map((d) => d.id);
 }
 
 // Negocios que ya se están trabajando en un producto: lo pendiente de un

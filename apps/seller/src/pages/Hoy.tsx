@@ -223,7 +223,7 @@ export function Hoy() {
           {restoCerca.length > 0 && (
             <Seccion
               titulo={siguiente === ruta.cerca[0] ? 'También cerca de ti' : 'Cerca de ti'} tour={citasHoy.length ? undefined : 'lista'}
-              nota={!posicion ? 'Sin ubicación: no se pueden ordenar' : cercanos.deCopia ? 'Sin señal: lista guardada' : 'Del más cercano al más lejano'}
+              nota={!posicion ? 'Sin ubicación: no se pueden ordenar' : cercanos.deCopia ? (navigator.onLine ? 'No se pudo actualizar: lista guardada' : 'Sin señal: lista guardada') : 'Del más cercano al más lejano'}
             >
               {restoCerca.map((p) => <ParadaFila key={p.id} parada={p} />)}
               {cercanos.hayMas && (

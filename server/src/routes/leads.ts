@@ -9,6 +9,7 @@ import { COL_LEADS, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.
 // Prospectos de los territorios de un vendedor, para la app:
 //   GET /cerca?vendedorId&lat&lng&limite  → los disponibles más cercanos a él
 //   GET /area?vendedorId&lat&lng&radio    → puntos alrededor (para el mapa)
+// Las dos dicen `sinTerritorio` si no tiene ningún territorio activo.
 // Nunca se lee la lista completa: se consulta por geohash (celdas alrededor
 // del punto) y se amplía el radio solo si cerca no hay suficientes.
 export const leadsRouter = Router();
@@ -83,10 +84,10 @@ leadsRouter.get('/area', async (req, res) => {
   const ctx = await contexto(req, res);
   if (!ctx) return;
   const radioM = Math.min(RADIO_AREA_MAX, Math.max(200, Math.round(num(req.query.radio)) || 2000));
-  if (!ctx.territorios.length) return res.json({ puntos: [], ids: [], recortado: false });
+  if (!ctx.territorios.length) return res.json({ puntos: [], ids: [], recortado: false, sinTerritorio: true });
   const items = await disponiblesEnRadio(ctx.territorios, ctx.centro, radioM, ctx.fuera);
   const visibles = items.slice(0, MAX_PUNTOS_AREA);
-  res.json({ puntos: visibles.map((i) => [i.lat, i.lng]), ids: visibles.map((i) => i.id), recortado: items.length > visibles.length });
+  res.json({ puntos: visibles.map((i) => [i.lat, i.lng]), ids: visibles.map((i) => i.id), recortado: items.length > visibles.length, sinTerritorio: false });
 });
 
 // Un prospecto de sus territorios (al tocarlo en el mapa).
