@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { loadGoogleMaps } from '@aviva/ui';
 
 export interface LatLng { lat: number; lng: number }
-export interface PuntoPreview extends LatLng { nombre: string; fechaPlan: string; orden: number }
+// `color`: el de su día (cada día de la vista previa tiene uno); `titulo`:
+// lo que sale al pasar el cursor.
+export interface PuntoPreview extends LatLng { nombre: string; fechaPlan: string; orden: number; color: string; titulo: string }
 // Una zona de búsqueda: círculo (centro + radio) o contorno (poligono != null,
 // aunque todavía esté vacío mientras se dibuja).
 export interface AreaMapa { centro: LatLng | null; radio: number; poligono: LatLng[] | null }
@@ -13,8 +15,12 @@ export interface ZonaProhibidaMapa { id: string; nombre: string; puntos: LatLng[
 const DEFAULT_CENTER = { lat: 20.6597, lng: -103.3496 };
 export const ZONA_COLORES = ['#0f5132', '#1d5fae', '#a3471d', '#7b1da3', '#a31d5f', '#1d8fa3'];
 export const ROJO_PROHIBIDA = '#c62828';
-const NARANJA = '#e07a26';
-const VERDE_PUNTO = '#5fae86';
+export const NARANJA_DIA = '#e07a26';
+const NARANJA = NARANJA_DIA;
+// Colores de los días de la vista previa, en ciclo. Como cada día es un
+// tramo seguido del recorrido, dos días vecinos nunca comparten color. Sin
+// naranja (el día elegido) ni rojo (zonas prohibidas).
+export const DIA_COLORES = ['#2e8b57', '#1d5fae', '#8e44ad', '#16a2b8', '#b5487a', '#6b8e23', '#4a5bbf'];
 
 type Editable = { poly: google.maps.Polygon; poner: (pts: LatLng[]) => void; quitar: () => void };
 
@@ -59,13 +65,14 @@ type OverlayArea =
 // Mapa del planeador de rutas: un solo mapa grande donde se eligen las zonas
 // (clic = centro del círculo de la zona activa, o una esquina si es una zona
 // dibujada), las zonas donde el vendedor no puede ir (en rojo) y se ve el
-// resultado. Los negocios de la vista previa van en verde; los del día
-// seleccionado, en naranja con su número de parada y la línea del recorrido.
+// resultado. Los negocios de la vista previa van con el color de su día; los
+// del día seleccionado, en naranja con su número de parada y la línea del
+// recorrido.
 // google.maps.drawing.DrawingManager ya no existe en la API (v3.65+), así que
 // los polígonos se arman con clics.
 export function PlannerMap({
   areas, areaActiva, onArea, restringidas, editandoRestringida, onEditandoRestringida, onClicRestringida, restringidaEditable = true,
-  existentes, preview, diaSeleccionado, onElegirDia, encuadrarToken, alto,
+  existentes, preview, diaSeleccionado, onElegirDia, encuadrarToken, alto, zonasBloqueadas = false, onClicBloqueado,
 }: {
   areas: AreaMapa[]; areaActiva: number; onArea: (i: number, cambio: Partial<AreaMapa>) => void;
   restringidas: ZonaProhibidaMapa[];
@@ -77,6 +84,9 @@ export function PlannerMap({
   existentes: (LatLng & { nombre: string })[];
   preview: PuntoPreview[]; diaSeleccionado: string | null; onElegirDia: (fecha: string) => void;
   encuadrarToken: number; alto: number | string;
+  // Con vista previa, las zonas quedan fijas: un clic para explorar el mapa
+  // no debe mover la zona (y dejar la vista previa sin validez).
+  zonasBloqueadas?: boolean; onClicBloqueado?: () => void;
 }) {
   const contenedor = useRef<HTMLDivElement>(null);
   const mapa = useRef<google.maps.Map | null>(null);
@@ -85,12 +95,13 @@ export function PlannerMap({
 
   // Los listeners del mapa se registran una sola vez: leen siempre el valor
   // vigente de estos refs, no el del render en que se crearon.
-  const props = useRef({ areas, areaActiva, onArea, editandoRestringida, onEditandoRestringida, onClicRestringida, onElegirDia });
-  props.current = { areas, areaActiva, onArea, editandoRestringida, onEditandoRestringida, onClicRestringida, onElegirDia };
+  const props = useRef({ areas, areaActiva, onArea, editandoRestringida, onEditandoRestringida, onClicRestringida, onElegirDia, zonasBloqueadas, onClicBloqueado });
+  props.current = { areas, areaActiva, onArea, editandoRestringida, onEditandoRestringida, onClicRestringida, onElegirDia, zonasBloqueadas, onClicBloqueado };
 
   const clic = (p: LatLng) => {
     const { areas: as, areaActiva: i, onArea: cambiar, editandoRestringida: r, onEditandoRestringida: cambiarR, onClicRestringida: clicR } = props.current;
     if (r) return clicR ? clicR(p) : cambiarR([...r, p]);
+    if (props.current.zonasBloqueadas) return props.current.onClicBloqueado?.();
     const a = as[i];
     if (!a) return;
     if (a.poligono) cambiar(i, { poligono: [...a.poligono, p] });
@@ -160,8 +171,10 @@ export function PlannerMap({
       const activa = i === areaActiva && !editandoRestringida;
       if (o.tipo === 'poligono') {
         o.ed.poner(a.poligono ?? []);
-        o.ed.poly.setOptions({ editable: activa, strokeWeight: activa ? 3.5 : 2 });
+        o.ed.poly.setOptions({ editable: activa && !zonasBloqueadas, strokeWeight: activa ? 3.5 : 2 });
       } else {
+        o.marker.setDraggable(!zonasBloqueadas);
+        o.marker.setTitle(zonasBloqueadas ? 'Centro de la zona' : 'Centro de la zona (arrástralo para moverlo)');
         o.marker.setMap(a.centro ? m : null);
         o.circle.setMap(a.centro ? m : null);
         if (a.centro) {
@@ -172,7 +185,7 @@ export function PlannerMap({
         }
       }
     });
-  }, [areas, areaActiva, editandoRestringida, listo]);
+  }, [areas, areaActiva, editandoRestringida, listo, zonasBloqueadas]);
 
   // Zonas donde no puede ir: rojo, fijas. Las tenues (de otros vendedores)
   // solo se muestran mientras se elige cuál reutilizar.
@@ -204,7 +217,7 @@ export function PlannerMap({
     editRestringida.current.poly.setOptions({ editable: restringidaEditable });
   }, [editandoRestringida, restringidaEditable, listo]);
 
-  const dibujando = !!editandoRestringida || !!areas[areaActiva]?.poligono;
+  const dibujando = !!editandoRestringida || (!!areas[areaActiva]?.poligono && !zonasBloqueadas);
   useEffect(() => {
     const m = mapa.current;
     if (!m || !listo) return;
@@ -231,11 +244,11 @@ export function PlannerMap({
     previewMarkers.current = preview.map((p) => {
       const sel = p.fechaPlan === diaSeleccionado;
       const mk = new google.maps.Marker({
-        map: m, position: p, zIndex: sel ? 300 + (100 - p.orden) : 10, title: p.nombre,
+        map: m, position: p, zIndex: sel ? 300 + (100 - p.orden) : 10, title: p.titulo,
         label: sel ? { text: String(p.orden), color: '#fff', fontSize: '11px', fontWeight: '700' } : undefined,
         icon: {
           path: google.maps.SymbolPath.CIRCLE, scale: sel ? 11 : 5,
-          fillColor: sel ? NARANJA : VERDE_PUNTO, fillOpacity: 1, strokeColor: '#fff', strokeWeight: sel ? 2 : 1,
+          fillColor: sel ? NARANJA : p.color, fillOpacity: 1, strokeColor: '#fff', strokeWeight: sel ? 2 : 1,
         },
       });
       mk.addListener('click', () => props.current.onElegirDia(p.fechaPlan));
@@ -263,7 +276,11 @@ export function PlannerMap({
   useEffect(() => {
     if (!listo) return;
     const zonas = areas.flatMap((a) => a.poligono ?? (a.centro ? [a.centro] : []));
-    encuadrar([...zonas, ...preview, ...(preview.length ? [] : existentes)], true);
+    const base = [...zonas, ...preview, ...(preview.length ? [] : existentes)];
+    // Sin zonas de ruta ni negocios (p. ej. la página de zonas prohibidas):
+    // la que se edita o, si no, todas las prohibidas.
+    const respaldo = editandoRestringida?.length ? editandoRestringida : restringidas.filter((r) => !r.tenue).flatMap((r) => r.puntos);
+    encuadrar(base.length ? base : respaldo, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encuadrarToken, listo]);
   useEffect(() => {

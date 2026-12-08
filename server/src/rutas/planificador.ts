@@ -9,7 +9,8 @@ export interface PuntoGeo { lat: number; lng: number }
 
 // Una zona de búsqueda: un círculo (centro + radio, o solo el texto que se
 // geocodifica) o un contorno dibujado a mano. Una ruta puede juntar varias
-// zonas vecinas; el recorrido de cada día pasa por todas.
+// zonas vecinas: el recorrido arranca en la primera y pasa a la siguiente
+// cuando termina con ella, así cada día queda en una zona compacta.
 export interface AreaRuta {
   // Lo que el admin eligió en el buscador ("Col. Centro, Tlaquepaque, Jal.").
   etiqueta: string;
@@ -154,7 +155,7 @@ export function fechasDeTrabajo(inicio: string, semanas: number, dias: number[])
 // Distancia aproximada en metros (equirectangular): para comparar distancias
 // cortas dentro de una ciudad sobra, y es mucho más barata que haversine en
 // los miles de comparaciones del 2-opt.
-function distancia(a: PuntoGeo, b: PuntoGeo): number {
+export function distancia(a: PuntoGeo, b: PuntoGeo): number {
   const x = ((b.lng - a.lng) * Math.PI / 180) * Math.cos(((a.lat + b.lat) / 2) * Math.PI / 180);
   const y = (b.lat - a.lat) * Math.PI / 180;
   return Math.sqrt(x * x + y * y) * 6371000;
@@ -217,5 +218,70 @@ export function repartirPorDias<T>(items: T[], fechas: string[], porDia: number)
   fechas.forEach((fecha, d) => {
     items.slice(d * porDia, (d + 1) * porDia).forEach((item, j) => out.push({ ...item, fechaPlan: fecha, orden: j + 1 }));
   });
+  return out;
+}
+
+// Mete cada uno de `nuevos` en el lugar de `ruta` (un camino abierto, ya en
+// orden) donde menos alarga el recorrido. Lo que no tiene coordenadas va al
+// final. Devuelve la lista completa en el orden nuevo.
+export function insertarBarato<T extends ConCoords>(ruta: T[], nuevos: T[]): T[] {
+  const out = [...ruta];
+  const alFinal: T[] = [];
+  for (const n of nuevos) {
+    const p = coords(n);
+    if (!p) { alFinal.push(n); continue; }
+    let mejor = out.length;
+    let mejorCosto = Infinity;
+    for (let i = 0; i <= out.length; i++) {
+      const antes = i > 0 ? coords(out[i - 1]) : null;
+      const despues = i < out.length ? coords(out[i]) : null;
+      // Un vecino sin coordenadas no cuenta: insertar junto a él no cuesta.
+      const costo = (antes ? distancia(antes, p) : 0) + (despues ? distancia(p, despues) : 0) - (antes && despues ? distancia(antes, despues) : 0);
+      if (costo < mejorCosto) { mejorCosto = costo; mejor = i; }
+    }
+    out.splice(mejor, 0, n);
+  }
+  return [...out, ...alFinal];
+}
+
+// Cuántas visitas atrasadas se le pueden sumar a un día: la mitad de lo que
+// trae su ruta por día (al menos 1), para que ningún día se vuelva imposible.
+export const topeAtrasadasPorDia = (porDia: number) => Math.max(1, Math.ceil(porDia / 2));
+
+// Reparte las visitas atrasadas en los próximos días de trabajo (`fechas`,
+// ya en orden y suficientes para el tope): cada una va al día cuyas paradas
+// le quedan más cerca, sin pasar de `tope` extra por día, y dentro del día
+// se mete donde menos alarga el recorrido. Devuelve, por cada día que
+// cambió, la lista completa ya en orden (las de antes y las que llegaron).
+export function repartirAtrasadas<T extends ConCoords>(
+  atrasadas: T[], fechas: string[], existentes: Map<string, T[]>, tope: number,
+): Map<string, T[]> {
+  const centro = new Map<string, PuntoGeo | null>();
+  for (const f of fechas) {
+    const pts = (existentes.get(f) ?? []).map(coords).filter((p): p is PuntoGeo => !!p);
+    centro.set(f, pts.length ? { lat: pts.reduce((s, p) => s + p.lat, 0) / pts.length, lng: pts.reduce((s, p) => s + p.lng, 0) / pts.length } : null);
+  }
+  const asignadas = new Map<string, T[]>(fechas.map((f) => [f, []]));
+  for (const a of atrasadas) {
+    const libres = fechas.filter((f) => asignadas.get(f)!.length < tope);
+    if (!libres.length) break;
+    const p = coords(a);
+    // Sin coordenadas, o si ningún día libre tiene paradas con ubicación: el
+    // primer día libre.
+    let elegido = libres[0];
+    if (p) {
+      let mejorD = Infinity;
+      for (const f of libres) {
+        const c = centro.get(f);
+        const d = c ? distancia(c, p) : Infinity;
+        if (d < mejorD) { mejorD = d; elegido = f; }
+      }
+    }
+    asignadas.get(elegido)!.push(a);
+  }
+  const out = new Map<string, T[]>();
+  for (const [f, nuevas] of asignadas) {
+    if (nuevas.length) out.set(f, insertarBarato(existentes.get(f) ?? [], nuevas));
+  }
   return out;
 }

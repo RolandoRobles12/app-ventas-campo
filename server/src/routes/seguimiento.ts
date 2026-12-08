@@ -3,8 +3,8 @@ import { db, Timestamp } from '../db.js';
 import { resolveVendedorIds, getVendedoresDocs } from './_filters.js';
 import { isEmptyRestriction, parseCsvParam, toIso } from '../firestore-helpers.js';
 import { diaSemana, hoyMx, inicioDiaMx } from '../fechas.js';
-import { configGuardada, etiquetaZonas } from '../rutas/planificador.js';
-import { productosPorId, type VendedorDoc } from './vendedores.js';
+import { COL_TERRITORIOS } from '../leads/modelo.js';
+import { diasDeTrabajo, metasDe, productosPorId, type VendedorDoc } from './vendedores.js';
 
 // "En vivo": cómo va hoy cada vendedor activo — dónde está, cuántas visitas
 // lleva contra las que le tocan hoy y cuál fue la última. Incluye a quienes
@@ -25,6 +25,7 @@ interface VisitaDoc {
   // false = negocio "nuevo" que ya era de alguien (no cuenta para la meta).
   propio?: boolean;
   resultado: string;
+  prospectoId?: string | null;
   createdAt: Timestamp;
 }
 
@@ -50,35 +51,37 @@ seguimientoRouter.get('/', async (req, res) => {
   const umbralActivo = Date.now() - VENTANA_EN_RUTA_MIN * 60 * 1000;
 
   const items = await Promise.all(vendedores.map(async (v) => {
-    const plan = db.collection('prospectos').where('vendedorId', '==', v.id).where('fechaPlan', '==', hoy);
-    const [ubicacionSnap, visitasSnap, planHoy, planHoyVisitados] = await Promise.all([
+    const [ubicacionSnap, visitasSnap, territoriosSnap] = await Promise.all([
       db.collection('ubicaciones').where('vendedorId', '==', v.id).orderBy('createdAt', 'desc').limit(1).get(),
       db.collection('visitas').where('vendedorId', '==', v.id).where('createdAt', '>=', inicioHoy)
-        .select('nombreNegocio', 'resultado', 'createdAt', 'esNegocioNuevo', 'propio').get(),
-      plan.count().get(),
-      plan.where('estado', '==', 'visitado').count().get(),
+        .select('nombreNegocio', 'resultado', 'createdAt', 'esNegocioNuevo', 'propio', 'prospectoId').get(),
+      db.collection(COL_TERRITORIOS).where('vendedorIds', 'array-contains', v.id).where('activo', '==', true).select('nombre').get(),
     ]);
     const ubicacion = ubicacionSnap.docs[0]?.data() as UbicacionDoc | undefined;
     const visitas = visitasSnap.docs.map((d) => d.data() as VisitaDoc).sort((a, b) => a.createdAt.toMillis() - b.createdAt.toMillis());
     const ultimaVisita = visitas[visitas.length - 1];
     const senal = ubicacion?.createdAt.toMillis() ?? 0;
     const actividadHoy = visitas.length > 0 || senal >= inicioHoy.toMillis();
-    const config = configGuardada(v.rutaConfig);
-    const trabajaHoy = planHoy.data().count > 0 || !!config?.dias.includes(diaSemana(hoy));
+    const trabajaHoy = diasDeTrabajo(v).includes(diaSemana(hoy));
+    const metas = metasDe(v);
+    const territorios = territoriosSnap.docs.map((d) => (d.data() as { nombre: string }).nombre).sort();
     return {
       id: v.id, nombre: v.nombre, iniciales: v.iniciales, color: v.color,
-      producto: productos.get(v.productoId) ?? '—', zona: etiquetaZonas(configGuardada(v.rutaConfig)) || v.zona || v.ciudad || null,
+      producto: productos.get(v.productoId) ?? '—', zona: territorios.length ? territorios[0] + (territorios.length > 1 ? ` +${territorios.length - 1}` : '') : v.zona || v.ciudad || null,
       estado: senal >= umbralActivo ? 'en_ruta' : actividadHoy ? 'inactivo' : 'sin_actividad',
       ultimaSenal: ubicacion ? toIso(ubicacion.createdAt) : null,
       // La posición solo si es de hoy: la de ayer confunde en el mapa en vivo.
       posicion: ubicacion && senal >= inicioHoy.toMillis() ? { lat: ubicacion.lat, lng: ubicacion.lng } : null,
       visitasHoy: visitas.length,
-      planHoy: planHoy.data().count,
-      planHoyVisitados: planHoyVisitados.data().count,
-      // Meta de negocios nuevos que encuentra él (ver RutaConfig.propiosPorDia).
+      sinTerritorio: territorios.length === 0,
+      // Metas del día que fija el líder (0 en su día de descanso).
+      metaProspectos: trabajaHoy ? metas?.prospectos ?? 0 : 0,
+      prospectosHoy: new Set(visitas.filter((x) => !x.esNegocioNuevo && x.prospectoId).map((x) => x.prospectoId)).size,
+      metaExternos: trabajaHoy ? metas?.externos ?? 0 : 0,
+      // Negocios nuevos: todos, y los que cuentan para la meta (los que ya
+      // eran de alguien no cuentan).
       nuevosHoy: visitas.filter((x) => x.esNegocioNuevo).length,
       propiosHoy: visitas.filter(esPropio).length,
-      metaPropios: trabajaHoy ? config?.propiosPorDia ?? 0 : 0,
       primeraVisita: visitas[0] ? toIso(visitas[0].createdAt) : null,
       ultimaVisita: ultimaVisita ? { nombre: ultimaVisita.nombreNegocio, resultado: ultimaVisita.resultado, hora: toIso(ultimaVisita.createdAt) } : null,
     };

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { db, Timestamp, FieldPath } from '../db.js';
+import { db, Timestamp, FieldPath, FieldValue } from '../db.js';
 import { toIso, haversineMetros, chunkArray, parseDateRangeQuery, parseCsvParam, isEmptyRestriction, parseCapturadoEn } from '../firestore-helpers.js';
 import { requireAdmin, puedeActuarComoVendedor, vendedorAjeno } from '../auth.js';
 import { productosPorId } from './vendedores.js';
@@ -12,6 +12,8 @@ import { buscarDuplicado, type MotivoDuplicado } from '../duplicados.js';
 import { leerConfigApp } from '../configApp.js';
 import { sospechasGps, type SospechaGps } from '../sospechaGps.js';
 import { ligar, SOLICITUD, type ResultadoLigar, type Vinculo } from '../solicitudes.js';
+import { idsDePrueba } from '../prueba.js';
+import { COL_LEADS, COL_TERRITORIOS, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.js';
 
 export const visitasRouter = Router();
 
@@ -40,6 +42,11 @@ export interface VisitaDoc {
   // visitado vendedores distintos.
   negocioId?: string | null;
   prospectoId: string | null;
+  // Si vino de la lista de un territorio: cuál negocio y de qué territorio.
+  // `leadDeOtro`: otro vendedor ya lo había visitado (se queda con él).
+  leadId?: string | null;
+  territorioId?: string | null;
+  leadDeOtro?: boolean;
   esNegocioNuevo: boolean;
   // Solo en negocios nuevos: false si en realidad ya era de alguien (estaba
   // en una ruta o se visitó hace poco). No cuenta para la meta de propios.
@@ -85,6 +92,47 @@ interface ProspectoDoc {
   origen?: string;
   lat?: number | null;
   lng?: number | null;
+  leadId?: string | null;
+  territorioId?: string | null;
+}
+
+// El primero que visita un prospecto de un territorio se lo queda: se le crea
+// en su lista (como prospecto suyo, para que "Volver otro día" y las llamadas
+// funcionen igual) y el negocio deja de aparecerle a los demás. Si otro ya lo
+// había visitado, la visita se guarda igual (sí fue) pero el negocio no cambia
+// de dueño. Devuelve el prospecto suyo y si el negocio ya era de otro.
+async function tomarLead(leadId: string, vendedorId: string): Promise<{ prospecto: ProspectoDoc & { id: string }; deOtro: boolean } | null> {
+  const leadRef = db.collection(COL_LEADS).doc(leadId);
+  // Un vendedor de prueba no se queda con el negocio: a los reales les sigue
+  // saliendo. Se reutiliza su prospecto si ya lo había visitado.
+  const prueba = (await idsDePrueba()).has(vendedorId);
+  if (prueba) {
+    const ya = await db.collection('prospectos').where('vendedorId', '==', vendedorId).where('leadId', '==', leadId).limit(1).get();
+    if (!ya.empty) return { prospecto: { id: ya.docs[0].id, ...(ya.docs[0].data() as ProspectoDoc) }, deOtro: false };
+  }
+  return db.runTransaction(async (tx) => {
+    const d = await tx.get(leadRef);
+    if (!d.exists) return null;
+    const l = d.data() as LeadDoc;
+    // Ya era suyo (p. ej. la visita se reenvió desde la cola sin señal).
+    if (l.visitadoPor === vendedorId && l.prospectoId) {
+      const p = await tx.get(db.collection('prospectos').doc(l.prospectoId));
+      if (p.exists) return { prospecto: { id: p.id, ...(p.data() as ProspectoDoc) }, deOtro: false };
+    }
+    const deOtro = l.estado !== 'disponible' && l.visitadoPor !== vendedorId;
+    const pRef = db.collection('prospectos').doc();
+    const data = {
+      vendedorId, negocioId: l.negocioId, denueId: l.denueId, nombre: l.nombre, direccion: l.direccion,
+      giro: l.giro, telefono: l.telefono, lat: l.lat, lng: l.lng, origen: 'territorio', leadId, territorioId: l.territorioId,
+      estado: 'por_visitar', createdAt: Timestamp.now(),
+    };
+    tx.set(pRef, data);
+    if (!deOtro && !prueba) {
+      tx.update(leadRef, { estado: 'visitado', visitadoPor: vendedorId, visitadoEn: Timestamp.now(), prospectoId: pRef.id });
+      if (l.estado === 'disponible') tx.update(db.collection(COL_TERRITORIOS).doc(l.territorioId), { visitados: FieldValue.increment(1) });
+    }
+    return { prospecto: { id: pRef.id, ...data }, deOtro };
+  });
 }
 
 // Día al que regresa un negocio con "Volver otro día": el que eligió el
@@ -396,7 +444,7 @@ function fotoUrlValida(url: string, vendedorId: string): boolean {
 }
 
 visitasRouter.post('/', async (req, res) => {
-  const { vendedorId, prospectoId, esNegocioNuevo, nombreNegocio, direccion, giro, resultado, notas, lat, lng, gpsAccuracy, capturadoEn, reagendarPara, telefono, negocioEnOtroLugar, dealId, fotos: fotosRaw } = req.body as Record<string, string> & { fotos?: unknown };
+  const { vendedorId, prospectoId, leadId, esNegocioNuevo, nombreNegocio, direccion, giro, resultado, notas, lat, lng, gpsAccuracy, capturadoEn, reagendarPara, telefono, negocioEnOtroLugar, dealId, fotos: fotosRaw } = req.body as Record<string, string> & { fotos?: unknown };
   if (!vendedorId || !resultado) return res.status(400).json({ error: 'vendedorId y resultado son requeridos' });
   if (!(await puedeActuarComoVendedor(req.user!.email, vendedorId))) return vendedorAjeno(res);
 
@@ -437,6 +485,15 @@ visitasRouter.post('/', async (req, res) => {
   // Solo puede cerrar negocios de su propia ruta.
   if (prospecto && prospecto.vendedorId && prospecto.vendedorId !== vendedorId) prospecto = null;
 
+  // Un prospecto de la lista de uno de sus territorios: se valida el cerco
+  // contra su ubicación y se toma (abajo) solo si la visita procede.
+  let lead: (LeadDoc & { id: string }) | null = null;
+  if (!prospecto && typeof leadId === 'string' && leadId && !(esNegocioNuevo === 'true' || esNegocioNuevo === '1')) {
+    const [leadDoc, territorios] = await Promise.all([db.collection(COL_LEADS).doc(leadId).get(), territoriosDeVendedor(vendedorId)]);
+    if (leadDoc.exists && territorios.includes(leadDoc.get('territorioId'))) lead = { id: leadDoc.id, ...(leadDoc.data() as LeadDoc) };
+  }
+  const objetivo = prospecto ?? lead;
+
   // Cerco: un negocio de su ruta con ubicación conocida solo se registra
   // estando a `radioCercoMetros` o menos (y con un GPS al menos así de
   // preciso). Se revisa antes de tocar el negocio: una visita rechazada no
@@ -445,8 +502,8 @@ visitasRouter.post('/', async (req, res) => {
   const { radioCercoMetros: radio } = await leerConfigApp();
   let fueraDeCerco = false;
   let ubicacionReportada: 'pendiente' | null = null;
-  if (!esNuevo && prospecto && prospecto.lat != null && prospecto.lng != null && resultado !== RESULTADO_NO_VALIDO) {
-    const dist = hasGps ? haversineMetros({ lat: gpsLat!, lng: gpsLng! }, { lat: prospecto.lat, lng: prospecto.lng }) : null;
+  if (!esNuevo && objetivo && objetivo.lat != null && objetivo.lng != null && resultado !== RESULTADO_NO_VALIDO) {
+    const dist = hasGps ? haversineMetros({ lat: gpsLat!, lng: gpsLng! }, { lat: objetivo.lat, lng: objetivo.lng }) : null;
     const dentro = dist != null && dist <= radio && (gpsAcc == null || gpsAcc <= radio);
     if (!dentro) {
       if (hasGps && (negocioEnOtroLugar === 'true' || negocioEnOtroLugar === '1')) ubicacionReportada = 'pendiente';
@@ -457,6 +514,15 @@ visitasRouter.post('/', async (req, res) => {
             : `Estás a ${Math.round(dist)} m del negocio: acércate a menos de ${radio} m para registrar la visita.`;
         return res.status(403).json({ error: 'FUERA_DE_CERCO', message });
       }
+    }
+  }
+
+  let leadDeOtro = false;
+  if (lead && !prospecto) {
+    const tomado = await tomarLead(lead.id, vendedorId);
+    if (tomado) {
+      prospecto = tomado.prospecto;
+      leadDeOtro = tomado.deOtro;
     }
   }
 
@@ -526,6 +592,8 @@ visitasRouter.post('/', async (req, res) => {
     hubManagerNombre: vendedor?.hubManagerNombre ?? null,
     negocioId: prospecto?.negocioId ?? negocioIdDe({ nombre: nombreFinal, direccion: direccionFinal, lat: gpsLat, lng: gpsLng }),
     prospectoId: prospecto?.id ?? null,
+    ...(prospecto?.leadId ? { leadId: prospecto.leadId, territorioId: prospecto.territorioId ?? null } : {}),
+    ...(leadDeOtro ? { leadDeOtro: true } : {}),
     esNegocioNuevo: esNuevo,
     ...(esNuevo ? { propio: !duplicado } : {}),
     nombreNegocio: nombreFinal,

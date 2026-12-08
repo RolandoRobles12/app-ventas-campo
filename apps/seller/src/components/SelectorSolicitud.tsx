@@ -84,7 +84,7 @@ export function SelectorSolicitud({ vendedorId, visitaId, valor, onChange }: {
             <Opcion
               activa={valor === PENDIENTE} onClick={() => onChange(PENDIENTE)}
               titulo="Todavía no aparece"
-              detalle="Guarda la visita y la ligamos después: te la recordamos en Mi ruta y, si aparece, se liga sola."
+              detalle="Guarda la visita y la ligamos después: te la recordamos en Cerca de ti y, si aparece, se liga sola."
             />
           )}
           {ocupadas.length > 0 && (

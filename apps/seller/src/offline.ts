@@ -287,6 +287,13 @@ export function marcarVisitaLocal(vendedorId: string, prospectoId: string, cambi
   notificarRuta();
 }
 
+// Prospectos del territorio ("lead:<id>") que ya visitó en esta tablet: no
+// se le vuelven a mostrar mientras el servidor se pone al día.
+export function leadsVisitadosLocal(vendedorId: string): Set<string> {
+  const marcas = leerJson<Record<string, MarcaLocal>>(llaveMarcas(vendedorId), {});
+  return new Set(Object.keys(marcas).filter((id) => id.startsWith('lead:')));
+}
+
 // La última ruta conocida, con las visitas locales ya aplicadas.
 export function rutaEnCache(vendedorId: string): Prospecto[] | null {
   const lista = leerJson<Prospecto[] | null>(llaveRuta(vendedorId), null);

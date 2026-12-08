@@ -18,7 +18,7 @@ import https from 'node:https';
 import { haversineMetros } from '../firestore-helpers.js';
 import { negocioIdDe } from '../negocios.js';
 
-const DENUE_BASE = 'https://www.inegi.org.mx/app/api/denue/v1/consulta';
+export const DENUE_BASE = 'https://www.inegi.org.mx/app/api/denue/v1/consulta';
 
 // DENUE's "Buscar" endpoint matches free text against business name / activity
 // description, so we translate our internal giro labels into search keywords.
@@ -89,7 +89,7 @@ export function isDenueConfigured(): boolean {
 // que el problema es cómo undici interpreta la respuesta del DENUE (INEGI no
 // siempre es estrictamente conforme al estándar HTTP), no un bug genérico de
 // Node. https, el módulo nativo más antiguo, es más tolerante.
-function httpsGetText(url: string, timeoutMs: number): Promise<{ status: number; body: string }> {
+export function httpsGetText(url: string, timeoutMs: number): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { timeout: timeoutMs }, (res) => {
       const chunks: Buffer[] = [];
@@ -198,7 +198,7 @@ function containsWord(texto: string, palabras: string[]): boolean {
   return palabras.some((p) => new RegExp(`\\b${escapeRegExp(normalize(p))}\\b`).test(texto));
 }
 
-function esCadenaOFranquicia(nombre: string, direccion: string): boolean {
+export function esCadenaOFranquicia(nombre: string, direccion: string): boolean {
   const texto = normalize(`${nombre} ${direccion}`);
   if (containsWord(texto, CADENAS_Y_FRANQUICIAS)) return true;
   if (containsWord(texto, INDICADORES_EMPRESA_GRANDE)) return true;
@@ -206,7 +206,7 @@ function esCadenaOFranquicia(nombre: string, direccion: string): boolean {
   return false;
 }
 
-function esGiroExcluido(nombre: string, direccion: string, claseActividad: string): boolean {
+export function esGiroExcluido(nombre: string, direccion: string, claseActividad: string): boolean {
   const texto = normalize(`${nombre} ${direccion} ${claseActividad}`);
   return containsWord(texto, GIROS_EXCLUIDOS);
 }
@@ -214,7 +214,7 @@ function esGiroExcluido(nombre: string, direccion: string, claseActividad: strin
 // El giro "Restaurantes y alimentos" sí busca comida a propósito; para
 // cualquier otro giro, un match de comida suele ser ruido del texto libre
 // del DENUE (ej. la cafetería de un hospital que ya excluimos por otro lado).
-function esComidaNoDeseada(nombre: string, claseActividad: string, giro: string): boolean {
+export function esComidaNoDeseada(nombre: string, claseActividad: string, giro: string): boolean {
   if (giro === 'Restaurantes y alimentos') return false;
   const texto = normalize(`${nombre} ${claseActividad}`);
   return containsWord(texto, PALABRAS_COMIDA);
@@ -276,7 +276,7 @@ export function centroYRadioDePoligonos(poligonos: PuntoGeo[][]): UbicacionGps {
   return { lat, lng, radioMetros };
 }
 
-export async function consultarDenue(opts: {
+export interface ConsultaDenue {
   giros: string[];
   cantidad: number;
   ubicacion: UbicacionGps;
@@ -289,7 +289,16 @@ export async function consultarDenue(opts: {
   // Zonas donde el vendedor no puede ir: lo que cae dentro se descarta antes
   // del recorte, para que la ruta igual traiga la cantidad pedida.
   fuera?: PuntoGeo[][];
-}): Promise<DenueProspecto[]> {
+}
+
+export async function consultarDenue(opts: ConsultaDenue): Promise<DenueProspecto[]> {
+  return (await consultarDenueDetallado(opts)).items;
+}
+
+// Igual que consultarDenue, pero también dice qué negocios del DENUE se
+// descartaron por `excluir` y por caer en una zona prohibida (negocioId):
+// el planeador los cuenta para explicarle al admin por qué faltan negocios.
+export async function consultarDenueDetallado(opts: ConsultaDenue): Promise<{ items: DenueProspecto[]; excluidos: string[]; enProhibidas: string[] }> {
   const token = process.env.DENUE_TOKEN;
   if (!token) {
     throw new Error('DENUE_NOT_CONFIGURED');
@@ -385,10 +394,13 @@ export async function consultarDenue(opts: {
     : dentroDeZona;
 
   const prohibidas = (opts.fuera || []).filter((p) => p.length >= 3);
-  const permitidos = prohibidas.length
-    ? sinRepetidos.filter((p) => p.lat == null || p.lng == null || !puntoEnAlgunPoligono({ lat: p.lat, lng: p.lng }, prohibidas))
-    : sinRepetidos;
+  const enProhibida = (p: DenueProspecto) => p.lat != null && p.lng != null && puntoEnAlgunPoligono({ lat: p.lat, lng: p.lng }, prohibidas);
+  const permitidos = prohibidas.length ? sinRepetidos.filter((p) => !enProhibida(p)) : sinRepetidos;
 
   permitidos.sort((a, b) => (a.distanciaKm ?? Infinity) - (b.distanciaKm ?? Infinity));
-  return permitidos.slice(0, cantidad);
+  return {
+    items: permitidos.slice(0, cantidad),
+    excluidos: dentroDeZona.filter((p) => excluidos.has(p.negocioId)).map((p) => p.negocioId),
+    enProhibidas: prohibidas.length ? sinRepetidos.filter(enProhibida).map((p) => p.negocioId) : [],
+  };
 }

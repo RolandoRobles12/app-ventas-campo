@@ -39,14 +39,14 @@ function vistoEnEsteTelefono(vendedorId: string): boolean {
 const bienvenidaInicial = (v: Vendedor) => !v.onboardingVisto && !vistoEnEsteTelefono(v.id);
 
 const PASOS: PasoRecorrido[] = [
-  { objetivo: 'avance', titulo: 'Tu meta del día', texto: 'Aquí ves cuántas visitas llevas y cuántas te faltan. Si tu líder te pide negocios nuevos, ves dos barras: tu ruta y los nuevos (una no cubre a la otra). Si cumples varios días seguidos, sumas a tu racha 🔥.' },
+  { objetivo: 'avance', titulo: 'Tu meta del día', texto: 'Aquí ves cuántas visitas llevas y cuántas te faltan. Tu líder fija dos metas: prospectos y negocios nuevos (una no cubre a la otra). Si cumples varios días seguidos, sumas a tu racha 🔥.' },
   { objetivo: 'avisos', titulo: 'Avisos de tus citas', texto: 'Actívalos y te recordamos tus citas a las 9 am, 1 hora y 30 minutos antes de cada una.' },
   { objetivo: 'sin-ligar', titulo: 'Solicitudes sin ligar', texto: 'Cuando marcas "Hizo solicitud" y la solicitud todavía no aparecía, aquí te la recordamos para que elijas cuál es. Si no hubo solicitud, corrige el resultado aquí mismo.' },
   { objetivo: 'sin-visita', titulo: 'Solicitudes sin visita', texto: 'Si hiciste una solicitud pero marcaste otro resultado en la visita, aquí te preguntamos de qué visita es para corregirla.' },
-  { objetivo: 'siguiente', titulo: 'Tu siguiente parada', texto: 'Es el negocio más cercano (o tu próxima cita). "Cómo llegar" te muestra el camino en el mapa; cuando estés ahí, toca "Registrar visita".' },
-  { objetivo: 'vistas', titulo: 'Tu ruta y tus llamadas', texto: 'En "Llamar" están los negocios con teléfono. Llama antes de ir: si agendas una cita, aparece en tu ruta ese día y a esa hora.' },
-  { objetivo: 'lista', titulo: 'El resto de tu día', texto: 'Toca cualquier negocio para registrar su visita. Van del más cercano al más lejano; los de otros días están más abajo.' },
-  { objetivo: 'nuevo', titulo: '¿Un negocio fuera de tu ruta?', texto: 'Si visitas uno que no está en tu lista, regístralo aquí. Cuenta como negocio nuevo, salvo que ya fuera de alguien. Si te pide volver otro día, queda en tu ruta.' },
+  { objetivo: 'siguiente', titulo: 'El más cercano a ti', texto: 'Es el negocio más cercano a donde estás (o tu próxima cita). "Cómo llegar" te muestra el camino en el mapa; cuando estés ahí, toca "Registrar visita".' },
+  { objetivo: 'vistas', titulo: 'Cerca de ti y tus llamadas', texto: 'En "Llamar" están los negocios con teléfono. Llama antes de ir: si agendas una cita, te sale en tu lista ese día y a esa hora.' },
+  { objetivo: 'lista', titulo: 'Cerca de ti', texto: 'Los negocios de tu territorio y los tuyos, del más cercano al más lejano según dónde estás. Toca uno para registrar su visita. Si otro compañero visita uno antes, ya no te sale.' },
+  { objetivo: 'nuevo', titulo: '¿Un negocio que no está en tu lista?', texto: 'Si visitas uno que no está en tu lista, regístralo aquí. Cuenta como negocio nuevo, salvo que ya fuera de alguien. Si te pide volver otro día, te sale en tu lista ese día.' },
   { objetivo: 'conexion', titulo: 'Funciona sin señal', texto: 'Si no hay internet, lo que registras se guarda en el teléfono y se envía solo. "Al día" significa que ya se envió todo.' },
   { objetivo: 'nav-mapa', titulo: 'Mapa', texto: 'Ve todas tus paradas en el mapa para planear por dónde empezar. Las zonas en rojo son donde no puedes visitar negocios.' },
   { objetivo: 'nav-historial', titulo: 'Historial', texto: 'Revisa lo que registraste y cómo vas en la semana.' },

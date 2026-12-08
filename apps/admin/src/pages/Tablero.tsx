@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  api, type Adopcion, type BloqueTablero, type SegmentoAdopcion, type VendedorAdopcion, type EstadoRuta, type Tablero as TableroData, type VendedorTablero, type VistaTablero,
+  api, type Adopcion, type BloqueTablero, type SegmentoAdopcion, type VendedorAdopcion, type Territorio, type Tablero as TableroData, type VendedorTablero, type VistaTablero,
 } from '../api';
 import { useFilters } from '../filters';
 import { PageHeader } from '../components/FilterBar';
@@ -9,7 +9,7 @@ import { MultiSelectDropdown } from '../components/MultiSelectDropdown';
 import { Aviso, Avatar, Card, ThOrden } from '../components/ui';
 import { haceCuanto, sumarDias, toISODate } from '../lib/dateRanges';
 
-// Tablero: el embudo de campo, de la meta de la ruta a la solicitud aprobada
+// Tablero: el embudo de campo, de la meta (prospectos + negocios nuevos) a la solicitud aprobada
 // en HubSpot. Arriba lo que necesita cualquier persona (embudo, tasas,
 // tendencia); abajo, para quien coordina, el mismo embudo por vendedor y lo
 // que requiere atención. Todos los números usan el mismo periodo y se
@@ -114,7 +114,7 @@ export function Tablero() {
   const hastaRango = esFecha(params.get('hasta')) ? params.get('hasta')! : hoyLocal;
 
   const [data, setData] = useState<TableroData | null>(null);
-  const [rutas, setRutas] = useState<EstadoRuta[]>([]);
+  const [territorios, setTerritorios] = useState<Territorio[]>([]);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState('');
 
@@ -152,10 +152,8 @@ export function Tablero() {
     return () => { vigente = false; };
   }, [fProductos, fVendedores]);
 
-  // Estado de las rutas (es de hoy, no del periodo): para "Requiere atención".
-  useEffect(() => {
-    api.rutasEstado({ productoIds: fProductos, vendedorIds: fVendedores }).then((r) => setRutas(r.items)).catch(() => {});
-  }, [fProductos, fVendedores]);
+  // Territorios (de hoy, no del periodo): para "Requiere atención".
+  useEffect(() => { api.territorios().then(setTerritorios).catch(() => {}); }, []);
 
   const ir = (cambios: Record<string, string>) => {
     const base: Record<string, string> = vista === 'rango' ? { vista, desde: desdeRango, hasta: hastaRango } : { vista, fecha };
@@ -283,12 +281,12 @@ export function Tablero() {
           </Card>
         </div>
 
-        {data && <RequiereAtencion data={data} rutas={rutas} />}
+        {data && <RequiereAtencion data={data} territorios={territorios} />}
         {data && <PorVendedor data={data} hsOk={hsOk} onElegir={(id) => setFVendedores([id])} />}
         {adopcion && adopcion.vendedores.length > 0 && <AdopcionApp a={adopcion} />}
 
         <div style={{ fontSize: 12, color: '#8a978f', marginTop: 14, lineHeight: 1.6 }}>
-          <b style={{ color: '#6f7d75' }}>De dónde salen los datos:</b> las visitas y la meta, de la app de vendedores y de las rutas (al momento). Las solicitudes y su aprobación, de HubSpot
+          <b style={{ color: '#6f7d75' }}>De dónde salen los datos:</b> las visitas, de la app de vendedores; la meta, de las metas diarias que fijas en Territorios (las de hoy, también para periodos pasados). Las solicitudes y su aprobación, de HubSpot
           (pipeline de campo; se consultan al abrir esta página, con hasta 15 min de retraso); la aprobación es el estado de hoy de las solicitudes creadas en el periodo.
           Las visitas de personas que ya no están activas siguen contando en su periodo.
         </div>
@@ -311,8 +309,8 @@ function Embudo({ a, p, hsOk, corto }: { a: BloqueTablero; p: BloqueTablero; hsO
   // `de`: cómo se nombra el paso cuando es la base del siguiente ("62% de los visitados").
   const etapas: { n: number | null; prev: number | null; l: string; de: string; det: string; fuente?: boolean; sinFlecha?: boolean }[] = [
     {
-      n: a.meta, prev: p.meta, l: a.metaPropios ? 'Meta' : 'Meta de la ruta', de: 'de la meta',
-      det: a.metaPropios ? `${num(a.metaRuta)} planeados en la ruta + ${num(a.metaPropios)} nuevos que encuentran ellos` : 'negocios planeados para estos días',
+      n: a.meta, prev: p.meta, l: 'Meta', de: 'de la meta',
+      det: a.meta ? `${num(a.metaProspectos)} prospectos + ${num(a.metaExternos)} negocios nuevos que encuentran ellos` : 'sin metas fijadas para estos días',
     },
     { n: a.negociosVisitados, prev: p.negociosVisitados, l: 'Visitados', de: 'de los visitados', det: 'negocios distintos, en persona' },
     { n: a.negociosReales, prev: p.negociosReales, l: 'Reales', de: 'de los reales', det: a.noValidos ? `sin ${num(a.noValidos)} cerrados o que no existen` : 'ninguno cerrado o inexistente' },
@@ -329,7 +327,7 @@ function Embudo({ a, p, hsOk, corto }: { a: BloqueTablero; p: BloqueTablero; hsO
     etapas.push({ n: a.desembolsadas, prev: p.desembolsadas, l: 'Desembolsadas', de: 'de las desembolsadas', det: `${dinero(a.montoDesembolsado)} desembolsados`, fuente: true, sinFlecha: esPreliminar(a) });
   }
   // El primer paso con número es la base del "% del total" (la meta, o los
-  // visitados si no hubo ruta planeada).
+  // visitados si no hubo metas).
   const iBase = etapas.findIndex((e) => e.n);
   const baseEtapa = iBase >= 0 ? etapas[iBase] : null;
   return (
@@ -370,7 +368,7 @@ function Embudo({ a, p, hsOk, corto }: { a: BloqueTablero; p: BloqueTablero; hsO
             </div>
             <div style={{ fontSize: 11.5, color: '#8a978f', marginTop: 3, lineHeight: 1.4 }}>{e.det}</div>
             <div style={{ fontSize: 12, color: '#8a978f', marginTop: 5 }}>
-              {corto}: <b style={{ color: '#5a665f', fontWeight: 600 }}>{i === 0 && !e.prev ? 'sin ruta' : num(e.prev)}</b>
+              {corto}: <b style={{ color: '#5a665f', fontWeight: 600 }}>{i === 0 && !e.prev ? 'sin meta' : num(e.prev)}</b>
               {c && c.texto !== 'nuevo' && <b style={{ color: colorTono(c.tono), fontWeight: 600 }}> {c.texto}</b>}
             </div>
           </div>
@@ -385,9 +383,8 @@ function Tasas({ a, p, hsOk }: { a: BloqueTablero; p: BloqueTablero; hsOk: boole
   const tasas: { k: string; v: number | null; prev: number | null; f: string; nota?: ReactNode; sinComparar?: boolean }[] = [
     {
       k: 'Avance de la meta', v: a.avanceMeta, prev: p.avanceMeta,
-      f: !a.meta ? 'No hay ruta planeada para estos días'
-        : a.metaPropios ? `${num(a.rutaVisitados)} de ${num(a.metaRuta)} negocios de la ruta y ${num(a.propios)} de ${num(a.metaPropios)} negocios nuevos (lo de más en uno no cubre lo que falta en el otro)`
-          : `${num(a.rutaVisitados)} negocios visitados de ${num(a.metaRuta)} planeados en la ruta`,
+      f: !a.meta ? 'Sin metas fijadas: ponlas en Territorios'
+        : `${num(a.prospectosVisitados)} de ${num(a.metaProspectos)} prospectos y ${num(a.propios)} de ${num(a.metaExternos)} negocios nuevos (lo de más en uno no cubre lo que falta en el otro)`,
     },
     {
       k: 'Conversión', v: a.conversion, prev: p.conversion,
@@ -679,11 +676,11 @@ function PorVendedor({ data, hsOk, onElegir }: { data: TableroData; hsOk: boolea
 function CeldasEmbudo({ f, hsOk }: { f: BloqueTablero; hsOk: boolean }) {
   return (
     <>
-      <div style={celdaNum}>{f.meta ? num(f.meta) : <SinDato texto="sin ruta" ayuda="No tenía negocios planeados en su ruta para estos días." />}</div>
+      <div style={celdaNum}>{f.meta ? num(f.meta) : <SinDato texto="sin meta" ayuda="No tiene metas diarias fijadas (se ponen en Territorios)." />}</div>
       <div>
-        {f.meta ? <BarraAvance pct={f.avanceMeta} /> : <SinDato texto="sin ruta" alinear="left" ayuda="No tenía negocios planeados en su ruta para estos días, así que no hay meta contra la cual medir." />}
+        {f.meta ? <BarraAvance pct={f.avanceMeta} /> : <SinDato texto="sin meta" alinear="left" ayuda="No tiene metas diarias fijadas, así que no hay contra qué medir. Se ponen en Territorios." />}
         <div style={{ fontSize: 11, color: '#9aa39c', marginTop: 2 }}>
-          {f.metaPropios ? `ruta ${num(f.rutaVisitados)}/${num(f.metaRuta)} · nuevos ${num(f.propios)}/${num(f.metaPropios)}` : `${num(f.negociosVisitados)} visitados`}
+          {f.meta ? `prospectos ${num(f.prospectosVisitados)}/${num(f.metaProspectos)} · nuevos ${num(f.propios)}/${num(f.metaExternos)}` : `${num(f.negociosVisitados)} visitados`}
         </div>
       </div>
       <div style={celdaNum}>
@@ -761,15 +758,18 @@ function BarraAvance({ pct }: { pct: number | null }) {
 
 // ---------- Requiere atención ----------
 
-function RequiereAtencion({ data, rutas }: { data: TableroData; rutas: EstadoRuta[] }) {
+function RequiereAtencion({ data, territorios }: { data: TableroData; territorios: Territorio[] }) {
+  const { vendedores } = useFilters();
   const activos = new Map(data.porVendedor.filter((v) => v.activo).map((v) => [v.id, v]));
-  const deRuta = rutas.filter((r) => activos.has(r.vendedorId));
-  const nombre = (id: string) => activos.get(id)?.nombre ?? '';
   const filas = [...activos.values()];
+  const conTerritorio = new Set(territorios.filter((t) => t.activo).flatMap((t) => t.vendedorIds));
+  // Territorios con menos del 10% por visitar: hay que ampliarlos o crear otro.
+  const agotandose = territorios.filter((t) => t.activo && t.importacion.estado === 'lista' && t.total > 0 && (t.total - t.visitados) / t.total < 0.1
+    && t.vendedorIds.some((id) => activos.has(id)));
   const alertas = [
-    { titulo: 'Sin ruta asignada', nombres: deRuta.filter((r) => r.pendientes === 0).map((r) => nombre(r.vendedorId)), link: '/rutas?filtro=sin_ruta', accion: 'Planear rutas' },
-    { titulo: 'Su ruta se acaba en ≤2 días', nombres: deRuta.filter((r) => r.pendientes > 0 && r.diasRestantes != null && r.diasRestantes <= 2).map((r) => nombre(r.vendedorId)), link: '/rutas?filtro=por_vencer', accion: 'Renovar rutas' },
-    { titulo: 'Con 5+ paradas atrasadas', nombres: deRuta.filter((r) => r.atrasadas >= 5).sort((x, y) => y.atrasadas - x.atrasadas).map((r) => `${nombre(r.vendedorId)} (${r.atrasadas})`), link: '/rutas', accion: 'Ver rutas' },
+    { titulo: 'Sin territorio', nombres: territorios.length ? filas.filter((f) => !conTerritorio.has(f.id)).map((f) => f.nombre) : [], link: '/territorios', accion: 'Ver territorios' },
+    { titulo: 'Sin metas diarias', nombres: filas.filter((f) => !vendedores.find((v) => v.id === f.id)?.metas).map((f) => f.nombre), link: '/territorios', accion: 'Fijar metas' },
+    { titulo: 'Territorio por agotarse (<10% por visitar)', nombres: agotandose.map((t) => `${t.nombre} (${num(t.total - t.visitados)})`), link: '/territorios', accion: 'Ver territorios' },
     { titulo: 'Sin visitas en el periodo', nombres: filas.filter((f) => f.visitas === 0).map((f) => f.nombre), link: '/en-vivo', accion: 'Ver en vivo' },
     // Con 1 o 2 visitas comprobables un 0% no dice nada: se pide un mínimo.
     { titulo: 'Menos de la mitad de sus visitas en el negocio', nombres: filas.filter((f) => f.enNegocio != null && f.validables >= 3 && f.enNegocio < 50).map((f) => `${f.nombre} (${pctTxt(f.enNegocio)} de ${num(f.validables)})`), link: '/visitas', accion: 'Revisar visitas' },

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db, Timestamp } from '../db.js';
 import { toIso } from '../firestore-helpers.js';
-import { configGuardada, type RutaConfig } from '../rutas/planificador.js';
+import { DIAS_POR_DEFECTO, configGuardada, type RutaConfig } from '../rutas/planificador.js';
 
 export const vendedoresRouter = Router();
 
@@ -28,8 +28,12 @@ export interface VendedorDoc {
   prueba?: boolean;
   bajaEn?: Timestamp | null;
   bajaMotivo?: string | null;
-  // Zona, giros y ritmo con los que se planeó su última ruta; "Renovar" la reutiliza.
+  // Zona, giros y ritmo de su última ruta por día (ya no se planean: se
+  // sigue leyendo para las metas de quien todavía no tiene `metas`).
   rutaConfig?: RutaConfig | null;
+  // Metas diarias que le fija el líder: visitas a prospectos de su lista y
+  // negocios externos (nuevos que encuentra él en la calle).
+  metas?: MetasVendedor | null;
   // Campos del asistente de rutas anterior: solo se leen para precargar el
   // planeador de un vendedor que todavía no tiene `rutaConfig`.
   ciudad?: string;
@@ -42,6 +46,23 @@ export interface VendedorDoc {
   // El admin pidió grabar sus sesiones de la app hasta este día (YYYY-MM-DD,
   // inclusive), aparte del muestreo general (ver routes/grabaciones.ts).
   grabarHasta?: string | null;
+}
+
+export interface MetasVendedor { prospectos: number; externos: number }
+export const META_MAX = 200;
+
+// Sus metas del día. Quien aún no tiene `metas` conserva las de su última
+// ruta por día (visitas planeadas y negocios nuevos).
+export function metasDe(v: Pick<VendedorDoc, 'metas' | 'rutaConfig'> | undefined): MetasVendedor | null {
+  if (v?.metas) return v.metas;
+  const c = configGuardada(v?.rutaConfig);
+  return c ? { prospectos: Math.max(0, c.visitasPorDia - (c.propiosPorDia || 0)), externos: c.propiosPorDia || 0 } : null;
+}
+
+// Días de la semana en que trabaja (0 = domingo). Las metas se esperan solo
+// esos días. Sin configuración guardada, de lunes a sábado.
+export function diasDeTrabajo(v: Pick<VendedorDoc, 'rutaConfig'> | undefined): number[] {
+  return configGuardada(v?.rutaConfig)?.dias ?? DIAS_POR_DEFECTO;
 }
 
 export async function productosPorId(ids: string[]): Promise<Map<string, string>> {
@@ -78,6 +99,7 @@ export function shapeVendedor(id: string, v: VendedorDoc, productoNombre?: strin
     bajaMotivo: v.bajaMotivo ?? null,
     // Siempre en la forma actual (varias zonas), aunque se haya guardado con la vieja.
     rutaConfig: configGuardada(v.rutaConfig),
+    metas: metasDe(v),
     onboardingVisto: toIso(v.onboardingVisto ?? null),
     novedadesVistas: v.novedadesVistas ?? null,
     grabarHasta: v.grabarHasta ?? null,
@@ -106,4 +128,17 @@ vendedoresRouter.get('/:id', async (req, res) => {
   const v = doc.data() as VendedorDoc;
   const productos = await productosPorId([v.productoId]);
   res.json(shapeVendedor(doc.id, v, productos.get(v.productoId)));
+});
+
+// El líder fija las metas diarias de cada vendedor.
+vendedoresRouter.put('/:id/metas', async (req, res) => {
+  const n = (x: unknown) => Math.round(Number(x));
+  const prospectos = n(req.body?.prospectos);
+  const externos = n(req.body?.externos);
+  const valida = (x: number) => Number.isFinite(x) && x >= 0 && x <= META_MAX;
+  if (!valida(prospectos) || !valida(externos)) return res.status(400).json({ error: 'METAS_INVALIDAS', message: `Las metas van de 0 a ${META_MAX}.` });
+  const ref = db.collection('vendedores').doc(req.params.id);
+  if (!(await ref.get()).exists) return res.status(404).json({ error: 'NOT_FOUND', message: 'No existe ese vendedor.' });
+  await ref.update({ metas: { prospectos, externos } });
+  res.json({ prospectos, externos });
 });

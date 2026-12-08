@@ -3,9 +3,8 @@ import { db, Timestamp } from '../db.js';
 import { toIso } from '../firestore-helpers.js';
 import { puedeActuarComoVendedor, vendedorAjeno } from '../auth.js';
 import { diaSemana, fechaMx, hoyMx, inicioDiaMx, sumarDias } from '../fechas.js';
-import { DIAS_POR_DEFECTO, configGuardada } from '../rutas/planificador.js';
 import { sinLigarDe, sinVisitaDe } from '../solicitudes.js';
-import type { VendedorDoc } from './vendedores.js';
+import { diasDeTrabajo, metasDe, type VendedorDoc } from './vendedores.js';
 
 // Avance del vendedor para su app: visitas de hoy, racha y lo que registró
 // en los últimos días (pantalla "Historial"). Todo sale de sus visitas
@@ -86,23 +85,32 @@ progresoRouter.get('/:vendedorId', async (req, res) => {
     porDia.set(f, (porDia.get(f) ?? 0) + 1);
   }
 
-  const config = configGuardada(vendedor?.rutaConfig);
+  const dias = diasDeTrabajo(vendedor);
+  const metas = metasDe(vendedor);
+  const trabajaHoy = dias.includes(diaSemana(hoy));
   // "Hizo solicitud" que siguen sin su solicitud de HubSpot: se le recuerdan.
   const [solicitudesSinLigar, solicitudesSinVisita] = await Promise.all([
     sinLigarDe(vendedorId).catch(() => []),
     // Solicitudes suyas sin visita: probablemente tipificó otro resultado.
     sinVisitaDe(vendedorId).catch(() => []),
   ]);
-  const racha = await calcularRacha(vendedorId, porDia, config?.dias ?? DIAS_POR_DEFECTO, hoy);
+  const racha = await calcularRacha(vendedorId, porDia, dias, hoy);
   const deHoy = visitas.filter((v) => fechaMx(v.createdAt.toDate()) === hoy);
 
   res.json({
     hoy,
     visitasHoy: porDia.get(hoy) ?? 0,
-    visitasPorDia: config?.visitasPorDia ?? null,
-    // Meta de negocios nuevos que encuentra él (0 si no tiene, o si hoy no
-    // es uno de sus días de trabajo). La app la suma a lo planeado en la ruta.
-    propiosPorDia: config && config.dias.includes(diaSemana(hoy)) ? config.propiosPorDia : 0,
+    // Metas del día que fija el líder (null si aún no tiene). En sus días
+    // de descanso no hay meta.
+    trabajaHoy,
+    metaProspectos: metas ? (trabajaHoy ? metas.prospectos : 0) : null,
+    metaExternos: metas ? (trabajaHoy ? metas.externos : 0) : null,
+    // Prospectos de su lista (o de su territorio) visitados hoy: uno por
+    // negocio, aunque lo visite dos veces.
+    prospectosHoy: new Set(deHoy.filter((v) => !v.esNegocioNuevo && v.prospectoId).map((v) => v.prospectoId)).size,
+    // Compatibilidad con versiones de la app que aún leen la meta total.
+    visitasPorDia: metas ? metas.prospectos + metas.externos : null,
+    propiosPorDia: metas && trabajaHoy ? metas.externos : 0,
     // Negocios nuevos de hoy: todos, y los que cuentan para la meta (los que
     // ya eran de alguien no cuentan).
     nuevosHoy: deHoy.filter((v) => v.esNegocioNuevo).length,

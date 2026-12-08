@@ -2,6 +2,7 @@ export { firebaseApp, auth, storage, googleProvider, ALLOWED_EMAIL_DOMAIN } from
 export { AuthProvider, useAuth, RequireAuth, getIdToken } from './auth';
 export { loadGoogleMaps, GOOGLE_MAPS_API_KEY } from './googleMaps';
 export { Recorrido, type PasoRecorrido } from './recorrido';
+export { crearCapaPuntos, type CapaPuntos, type PuntoCapa, type OpcionesCapa } from './puntos';
 
 export const colors = {
   green900: '#0d3d24',

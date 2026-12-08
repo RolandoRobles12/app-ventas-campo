@@ -31,7 +31,7 @@ export function VistaLlamadas({ grupos, yaLlamaste, onAbrir }: {
     <>
       {grupos.length === 0 && (
         <section className="card" style={{ padding: '18px 20px', fontSize: 16, fontWeight: 700, color: '#15703f' }}>
-          ¡Ya llamaste a todos! 🎉 Tus citas aparecen en tu ruta, en su día y a su hora.
+          ¡Ya llamaste a todos! 🎉 Tus citas te salen en tu lista, en su día y a su hora.
         </section>
       )}
       {grupos.map((g) => (
@@ -156,7 +156,7 @@ export function HojaLlamada({ parada, vendedorId, onCerrar, onGuardada }: {
         ...(notas.trim() ? { notas: notas.trim() } : {}),
       });
       const base = resultado === 'cita'
-        ? `Cita agendada: ${etiquetaDia(dia, hoy)} a las ${textoHora(hora)}. Ya está en tu ruta.`
+        ? `Cita agendada: ${etiquetaDia(dia, hoy)} a las ${textoHora(hora)}. Te sale en tu lista ese día.`
         : resultado === 'llamar_despues' ? `Listo. ${parada.nombre} queda hasta arriba para volver a llamar.`
           : resultado === 'no_contesto' ? 'Anotado. Inténtalo más tarde.'
             : resultado === 'no_interesa' ? 'Anotado. Ya no aparece en tus llamadas.'
@@ -237,7 +237,7 @@ export function HojaLlamada({ parada, vendedorId, onCerrar, onGuardada }: {
               <div style={{ fontSize: 14, fontWeight: 700, color: '#b23a2b', marginTop: 12 }}>Esa hora de hoy ya pasó: elige otra hora u otro día.</div>
             ) : hora && (
               <div style={{ fontSize: 14, fontWeight: 700, color: '#15703f', marginTop: 12 }}>
-                Quedará en tu ruta: {etiquetaDia(dia, hoy)} a las {textoHora(hora)}.
+                Te saldrá en tu lista: {etiquetaDia(dia, hoy)} a las {textoHora(hora)}.
               </div>
             )}
           </div>
@@ -247,7 +247,7 @@ export function HojaLlamada({ parada, vendedorId, onCerrar, onGuardada }: {
           <div className="aparecer" style={{ marginTop: 14, background: '#f4f6f5', borderRadius: 16, padding: 14 }}>
             <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--ink-800)', marginBottom: 8 }}>¿Conseguiste el número correcto? <span style={{ fontWeight: 600, color: '#8a978f' }}>(opcional)</span></div>
             <input className="field" type="tel" inputMode="tel" value={telefonoNuevo} onChange={(e) => setTelefonoNuevo(e.target.value)} placeholder="Ej. 55 1234 5678" />
-            <div style={{ fontSize: 13, fontWeight: 600, color: '#6f7d75', marginTop: 8 }}>Si lo dejas vacío, el negocio sale de tus llamadas (sigue en tu ruta).</div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: '#6f7d75', marginTop: 8 }}>Si lo dejas vacío, el negocio sale de tus llamadas (sigue en tu lista).</div>
           </div>
         )}
 

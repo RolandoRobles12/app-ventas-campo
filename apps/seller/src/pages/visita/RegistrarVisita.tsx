@@ -7,6 +7,7 @@ import { antecedentesEnCache, cargarAntecedentes, guardarVisitaPendiente, marcar
 import { subirFotos } from '../../uploadFotos';
 import { nuevoId, track } from '../../analitica';
 import { distanciaMetros, textoDistancia } from '../../ruta';
+import { leadAProspecto, leadEnCopia } from '../../cerca';
 import { etiquetaDia, fechaLocal, sumarDias } from '../../fechas';
 import { RESULTADOS_UI, resultadoUI } from '../../resultados';
 import { telHref, textoTelefono } from '../../llamadas';
@@ -79,11 +80,20 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
     if (practica) return NEGOCIO_PRACTICA;
     const desdeLista = (location.state as { prospecto?: Prospecto } | null)?.prospecto;
     if (desdeLista || nueva || !vendedor) return desdeLista ?? null;
+    // Un prospecto del territorio ("lead:<id>") sale de la última lista "Cerca de ti".
+    if (id?.startsWith('lead:')) return leadEnCopia(vendedor.id, id);
     return rutaEnCache(vendedor.id)?.find((p) => p.id === id) ?? null;
   });
   const [buscando, setBuscando] = useState(!prospecto && !nueva);
   useEffect(() => {
     if (prospecto || nueva || !vendedor) return;
+    if (id?.startsWith('lead:')) {
+      api.lead(vendedor.id, id.slice(5))
+        .then((l) => setProspecto(l.estado === 'disponible' ? leadAProspecto(l, vendedor.id) : null))
+        .catch(() => {})
+        .finally(() => setBuscando(false));
+      return;
+    }
     prospectosConCache(vendedor.id)
       .then((lista) => setProspecto(lista.find((p) => p.id === id) ?? null))
       .catch(() => {})
@@ -94,7 +104,8 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
   // está, se pide al servidor).
   const [antecedentes, setAntecedentes] = useState<Antecedente[] | null>(null);
   useEffect(() => {
-    if (!vendedor || !prospecto || practica) return;
+    // Un prospecto del territorio todavía no es de nadie: nadie lo ha visitado.
+    if (!vendedor || !prospecto || practica || prospecto.leadId) return;
     const enCache = antecedentesEnCache(vendedor.id, prospecto.id);
     setAntecedentes(enCache);
     if (!enCache) cargarAntecedentes(vendedor.id, prospecto.id).then(setAntecedentes);
@@ -139,8 +150,10 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
   if (!nueva && !prospecto) {
     return (
       <div style={{ padding: 28, textAlign: 'center' }}>
-        <p style={{ fontSize: 16, color: '#6f7d75', fontWeight: 600 }}>No encontramos este negocio en tu ruta.</p>
-        <button className="btn btn-primary tap" onClick={() => navigate('/')}>Volver a mi ruta</button>
+        <p style={{ fontSize: 16, color: '#6f7d75', fontWeight: 600 }}>
+          {id?.startsWith('lead:') ? 'Este negocio ya no está disponible: probablemente otro vendedor ya lo visitó.' : 'No encontramos este negocio en tu lista.'}
+        </p>
+        <button className="btn btn-primary tap" onClick={() => navigate('/')}>Volver a Cerca de ti</button>
       </div>
     );
   }
@@ -228,7 +241,9 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
       campos.direccion = direccion.trim() || 'Ubicación actual';
       if (giro) campos.giro = giro;
     } else {
-      campos.prospectoId = prospecto!.id;
+      // Del territorio: el servidor se lo da al primero que lo visita.
+      if (prospecto!.leadId) campos.leadId = prospecto!.leadId;
+      else campos.prospectoId = prospecto!.id;
       campos.direccion = prospecto!.direccion;
       if (resultado === REAGENDA) campos.reagendarPara = reagendarPara;
       if (cerco === 'lejos' && otroLugar) campos.negocioEnOtroLugar = 'true';
@@ -292,7 +307,7 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
           </button>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 13, fontWeight: 800, letterSpacing: '1px', color: practica ? '#c96a1e' : '#6f7d75' }}>{practica ? 'VISITA DE PRÁCTICA' : nueva ? 'NEGOCIO NUEVO' : 'REGISTRAR VISITA'}</div>
-            <div className="ellipsis" style={{ fontSize: 21, fontWeight: 800, color: 'var(--ink-900)' }}>{nueva ? (nombre.trim() || 'Negocio fuera de ruta') : prospecto!.nombre}</div>
+            <div className="ellipsis" style={{ fontSize: 21, fontWeight: 800, color: 'var(--ink-900)' }}>{nueva ? (nombre.trim() || 'Negocio nuevo') : prospecto!.nombre}</div>
           </div>
         </div>
       </header>
@@ -366,8 +381,15 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
               <input className="field" value={direccion} onChange={(e) => setDireccion(e.target.value)} placeholder="Si la dejas vacía, usamos tu ubicación GPS" />
             </div>
             <div>
-              <Etiqueta>Teléfono <span style={{ fontWeight: 600, color: '#8a978f' }}>(opcional)</span></Etiqueta>
-              <input className="field" type="tel" inputMode="tel" value={telefono} onChange={(e) => setTelefono(e.target.value)} placeholder="Para llamarle y agendar la próxima visita" />
+              <Etiqueta>Teléfono del negocio <span style={{ fontWeight: 600, color: '#8a978f' }}>(opcional)</span></Etiqueta>
+              <input className="field" type="tel" inputMode="tel" autoComplete="off" value={telefono} onChange={(e) => setTelefono(e.target.value)} placeholder="10 dígitos" />
+              {/* No bloquea: solo avisa si parece incompleto. */}
+              {(() => {
+                const digitos = telefono.replace(/\D/g, '').length;
+                return digitos > 0 && digitos !== 10
+                  ? <div style={{ fontSize: 13.5, fontWeight: 700, color: '#94500f', marginTop: 6 }}>Revisa el número: lleva {digitos} {digitos === 1 ? 'dígito' : 'dígitos'} y normalmente son 10.</div>
+                  : <div style={{ fontSize: 13.5, fontWeight: 600, color: '#6f7d75', marginTop: 6 }}>Pídeselo si te lo da: sirve para darle seguimiento y agendar la próxima visita.</div>;
+              })()}
             </div>
             <Ubicacion gps={gps} distancia={null} />
           </section>
@@ -417,7 +439,7 @@ export function RegistrarVisita({ nueva = false, practica = false }: { nueva?: b
                   style={{ width: 'auto', minHeight: 44, padding: '8px 12px' }}
                 />
               </div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: '#4a6a8f', marginTop: 10 }}>El negocio vuelve a tu ruta ese día.</div>
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#4a6a8f', marginTop: 10 }}>Ese día te sale en tu lista otra vez.</div>
             </div>
           )}
         </section>

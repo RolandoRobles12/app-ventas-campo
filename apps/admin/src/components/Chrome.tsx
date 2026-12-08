@@ -27,7 +27,7 @@ const SECCIONES: { titulo: string; items: { to: string; label: string; icon: Rea
   {
     titulo: 'Planeación',
     items: [
-      { to: '/rutas', label: 'Rutas', icon: icono(<><circle cx="6" cy="19" r="3" /><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15" /><circle cx="18" cy="5" r="3" /></>) },
+      { to: '/territorios', label: 'Territorios', icon: icono(<><path d="M9 3 3 6v15l6-3 6 3 6-3V3l-6 3-6-3z" /><path d="M9 3v15M15 6v15" /></>) },
       { to: '/equipo', label: 'Equipo', icon: icono(<><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>) },
     ],
   },
@@ -102,13 +102,13 @@ export function TopBar({ userEmail, onSignOut, onAyuda }: { userEmail: string; o
 // Recorrido del panel: qué es cada pantalla. Sale solo la primera vez (por
 // navegador) y se vuelve a ver con "¿Cómo funciona?".
 const PASOS_ADMIN: PasoRecorrido[] = [
-  { objetivo: 'nav/tablero', titulo: 'Tablero', texto: 'El embudo de campo por día, semana, mes o las fechas que elijas: de la meta (ruta + negocios nuevos) a la solicitud, su aprobación y su desembolso, con el monto desembolsado. Cada solicitud cuenta por la visita a la que el vendedor la ligó. Abajo, el mismo embudo por producto y por vendedor.' },
-  { objetivo: 'nav/en-vivo', titulo: 'En vivo', texto: 'Dónde está cada vendedor ahorita, cuántas visitas lleva hoy (de su ruta y negocios nuevos) y cuándo dio señal por última vez.' },
-  { objetivo: 'nav/visitas', titulo: 'Visitas', texto: 'Cada visita con su foto, su resultado y si se hizo en el negocio. Filtra por origen (negocios nuevos o de la ruta) y por alertas: ubicaciones que reportaron los vendedores (las aceptas o descartas aquí), GPS sospechoso y solicitudes sin ligar.' },
+  { objetivo: 'nav/tablero', titulo: 'Tablero', texto: 'El embudo de campo por día, semana, mes o las fechas que elijas: de la meta (prospectos + negocios nuevos) a la solicitud, su aprobación y su desembolso, con el monto desembolsado. Cada solicitud cuenta por la visita a la que el vendedor la ligó. Abajo, el mismo embudo por producto y por vendedor.' },
+  { objetivo: 'nav/en-vivo', titulo: 'En vivo', texto: 'Dónde está cada vendedor ahorita, cuánto lleva de sus metas de hoy (prospectos y negocios nuevos) y cuándo dio señal por última vez.' },
+  { objetivo: 'nav/visitas', titulo: 'Visitas', texto: 'Cada visita con su foto, su resultado y si se hizo en el negocio. Filtra por origen (negocios nuevos o de su territorio) y por alertas: ubicaciones que reportaron los vendedores (las aceptas o descartas aquí), GPS sospechoso y solicitudes sin ligar.' },
   { objetivo: 'nav/llamadas', titulo: 'Llamadas y agenda', texto: 'A qué negocios llamaron los vendedores, qué pasó y las visitas que agendaron. El vendedor recibe avisos de sus citas a las 9 am, 1 hora y 30 minutos antes.' },
   { objetivo: 'nav/uso', titulo: 'Uso de la app', texto: 'Cómo usan los vendedores la app: cuánto tiempo y en qué pantallas, dónde tocan, dónde se atoran al registrar una visita, los errores y sesiones grabadas que puedes reproducir como video.' },
   { objetivo: 'nav/opiniones', titulo: 'Opiniones', texto: 'Lo que dicen los vendedores desde su app: problemas e ideas que reportan (con nota de voz y la grabación de ese momento), la calificación del mes y quién falta por contestarla, y qué tan fácil les resulta cada tarea.' },
-  { objetivo: 'nav/rutas', titulo: 'Rutas', texto: 'Arma la ruta de cada vendedor: una o varias zonas vecinas, giros y meta de visitas por día (de ellas, cuántos negocios nuevos encuentra él). En el mismo paso marcas las zonas donde no puede ir.' },
+  { objetivo: 'nav/territorios', titulo: 'Territorios', texto: 'Listas grandes de negocios: eliges municipios completos, giros y tamaño, y se traen todos sus negocios del DENUE. Los vendedores del territorio la comparten: a cada uno le salen primero los más cercanos y el que visita un negocio se lo queda. Aquí también fijas las metas diarias de cada vendedor y dónde no puede ir.' },
   { objetivo: 'nav/equipo', titulo: 'Equipo', texto: 'Los vendedores llegan solos desde la base de colaboradores (quien no está en la base queda como ya no activo). Aquí eliges productos y giros, qué tan cerca del negocio deben registrar las visitas y tus vendedores de prueba.' },
   { objetivo: 'nav/usuarios', titulo: 'Administradores', texto: 'Quién puede entrar a este panel.' },
   { objetivo: 'ayuda', titulo: '¿Dudas después?', texto: 'Vuelve a ver esta explicación y las novedades cuando quieras desde aquí.' },
@@ -118,13 +118,14 @@ const llaveVisto = (email: string) => `aviva.admin.onboarding.${email}`;
 
 // Qué cambió en el panel, para quien ya lo usaba. Sale una vez por versión
 // (por navegador): subir NOVEDADES_VERSION al cambiar la lista.
-const NOVEDADES_VERSION = '2026-12';
+const NOVEDADES_VERSION = '2026-12-territorios';
 const llaveNovedades = (email: string) => `aviva.admin.novedades.${email}`;
 const NOVEDADES: [string, string][] = [
+  ['Territorios en vez de rutas por día', 'Eliges municipios completos (o un recorte), giros y tamaño, y se importan todos sus negocios del DENUE, aunque sean miles. Antes de crearlo ves cuántos hay por municipio y por giro.'],
+  ['Prospectos por cercanía', 'Los vendedores del territorio comparten la lista: a cada uno le salen primero los negocios más cercanos a donde está, y el primero que visita uno se lo queda (a los demás ya no les sale).'],
+  ['Metas por vendedor', 'En Territorios fijas cuántos prospectos y cuántos negocios nuevos debe visitar cada vendedor al día. El Tablero y En vivo miden contra esas metas.'],
   ['Opiniones', 'Nueva pantalla con lo que dicen los vendedores desde su app: problemas e ideas que reportan (con nota de voz y la grabación de ese momento), la calificación del mes ("¿Qué te parece la app?") con quién falta por contestar por líder, y qué tan fácil les resulta cada tarea.'],
-  ['Rutas: varias zonas', 'Junta zonas vecinas en la misma ruta con "+ Agregar zona"; el recorrido de cada día pasa por todas.'],
-  ['Rutas: meta de negocios nuevos', 'En "Ritmo", decide cuántas de sus visitas diarias son negocios que encuentra él en la calle. La ruta trae solo la diferencia.'],
-  ['Rutas: donde no puede ir', 'Marca zonas en rojo (buscando un lugar o dibujándolas) para uno o varios vendedores. No se le planean negocios ahí y la app no le deja registrar visitas.'],
+  ['Donde no puede ir', 'Desde Territorios → metas, marca zonas en rojo (buscando un lugar o dibujándolas) para uno o varios vendedores. No le salen negocios ahí y la app no le deja registrar visitas.'],
   ['Visitas en el negocio', 'La app solo deja guardar la visita cerca del negocio (Equipo → Registro de visitas). Si el vendedor dice que el negocio está en otro lugar, lo revisas en Visitas → Alertas.'],
   ['Solicitudes ligadas', 'Al marcar "Hizo solicitud", el vendedor elige cuál es su solicitud. Si no aparecía, la liga después o se liga sola. El Tablero cuenta por esa liga (ya no por la hora, salvo en visitas viejas).'],
   ['Desembolsos', 'El embudo termina en las solicitudes desembolsadas y su monto: por producto, por vendedor y la tasa de desembolso de las aprobadas.'],
@@ -181,17 +182,17 @@ function Bienvenida({ onRecorrido, onCerrar, onNovedades }: { onRecorrido: () =>
       <div style={{ fontSize: 13.5, color: '#3a4a41', lineHeight: 1.55 }}>
         <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.6px', color: '#6f7d75', marginBottom: 8 }}>EN LA APP DEL VENDEDOR</div>
         <ul style={{ margin: '0 0 16px', paddingLeft: 18 }}>
-          {punto('Su ruta del día', 'la que armas en Rutas, ordenada del negocio más cercano al más lejano, con su meta de visitas (de su ruta y, si se la pides, de negocios nuevos). "Cómo llegar" le marca el camino sin salir de la app.')}
+          {punto('Cerca de ti', 'los negocios de su territorio ordenados del más cercano al más lejano según dónde está, con sus metas del día (prospectos y negocios nuevos). "Cómo llegar" le marca el camino sin salir de la app.')}
           {punto('Registrar visita', 'elige el resultado y toma al menos una foto. Solo puede guardarla estando cerca del negocio (la distancia la fijas en Equipo). Si hizo solicitud, elige cuál es en HubSpot.')}
           {punto('Zonas y avisos', 've en rojo las zonas donde no puede ir y recibe avisos de sus citas.')}
-          {punto('Llamar', 've los negocios con teléfono, llama y anota qué pasó; si agenda una cita, el negocio pasa a ese día y hora en su ruta.')}
+          {punto('Llamar', 've los negocios con teléfono, llama y anota qué pasó; si agenda una cita, le sale ese día y hora en su lista.')}
           {punto('Sin señal', 'visitas y llamadas se guardan en el teléfono y se envían solas al recuperar conexión.')}
           {punto('Primera vez', 'la app le muestra una guía y le deja practicar una visita que no se guarda. Puede repetirla tocando sus iniciales.')}
         </ul>
         <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.6px', color: '#6f7d75', marginBottom: 8 }}>EN ESTE PANEL</div>
         <ul style={{ margin: 0, paddingLeft: 18 }}>
-          {punto('Tablero y En vivo', 'el embudo de la meta (ruta + negocios nuevos) a la solicitud, su aprobación y su desembolso con el monto; y cómo va cada vendedor hoy.')}
-          {punto('Rutas', 'una o varias zonas vecinas, giros y meta de visitas por día (de ellas, cuántos negocios nuevos encuentra él), y las zonas donde no puede ir.')}
+          {punto('Tablero y En vivo', 'el embudo de la meta (prospectos + negocios nuevos) a la solicitud, su aprobación y su desembolso con el monto; y cómo va cada vendedor hoy.')}
+          {punto('Territorios', 'municipios completos con todos sus negocios del DENUE, quién los trabaja, las metas diarias de cada vendedor y las zonas donde no puede ir.')}
           {punto('Visitas', 'cada visita con su evidencia, y alertas para revisar: ubicaciones que reportaron los vendedores, GPS sospechoso y solicitudes sin ligar.')}
           {punto('Equipo', 'llega solo de la base de colaboradores. Aquí fijas qué tan cerca del negocio se registran las visitas y creas vendedores de prueba para usar la app sin afectar los números.')}
         </ul>

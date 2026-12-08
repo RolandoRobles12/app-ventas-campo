@@ -22,10 +22,10 @@ const diapositivas = (nombre: string): Diapositiva[] => [
   },
   {
     Icon: IconRuta, color: '#c96a1e', fondo: '#fdecdb',
-    titulo: 'Tu ruta del día',
+    titulo: 'Los negocios cerca de ti',
     texto: 'Tu coordinador arma tu lista de negocios para cada día y la app te la ordena del más cercano al más lejano.',
     puntos: [
-      'Arriba ves tu meta: las visitas de tu ruta y, si te toca, los negocios nuevos que encuentres en la calle',
+      'Arriba ves tu meta: los prospectos que visitas y, si te toca, los negocios nuevos que encuentres en la calle',
       'Tu siguiente parada siempre está a la mano; "Cómo llegar" te marca el camino en el mapa',
       'Si terminas antes, puedes adelantar visitas de otros días',
     ],
@@ -35,7 +35,7 @@ const diapositivas = (nombre: string): Diapositiva[] => [
     titulo: 'Registra cada visita',
     texto: 'Cuando estés en el negocio, toca "Registrar visita". Son tres pasos:',
     puntos: [
-      'Elige cómo te fue. Si hizo solicitud, elige cuál de tus solicitudes es (si todavía no aparece o te equivocaste de resultado, lo arreglas después en "Mi ruta")',
+      'Elige cómo te fue. Si hizo solicitud, elige cuál de tus solicitudes es (si todavía no aparece o te equivocaste de resultado, lo arreglas después en "Cerca de ti")',
       'Toma al menos una foto del negocio: es tu evidencia',
       'Regístrala estando en el negocio: si estás lejos, la app te pide acercarte. Si el negocio en realidad está en otro lugar, dilo con el botón "El negocio está en otro lugar"',
     ],
@@ -43,8 +43,8 @@ const diapositivas = (nombre: string): Diapositiva[] => [
   {
     Icon: IconTelefono, color: '#15703f', fondo: '#dcf1e5',
     titulo: 'Llama y arma tu agenda',
-    texto: 'En "Mi ruta", toca "Llamar" para ver los negocios que tienen teléfono.',
-    puntos: ['Llama antes de ir para confirmar que te puedan atender', 'Si agendas una cita, aparece en tu ruta ese día y a esa hora', 'Si te piden que llames después, lo dejamos hasta arriba para que no se te olvide'],
+    texto: 'En "Cerca de ti", toca "Llamar" para ver los negocios que tienen teléfono.',
+    puntos: ['Llama antes de ir para confirmar que te puedan atender', 'Si agendas una cita, te sale en tu lista ese día y a esa hora', 'Si te piden que llames después, lo dejamos hasta arriba para que no se te olvide'],
   },
   {
     Icon: IconCalendario, color: '#7b1da3', fondo: '#f3e6f9',
@@ -53,7 +53,7 @@ const diapositivas = (nombre: string): Diapositiva[] => [
     puntos: [
       'Activa los avisos: te recordamos tus citas a las 9 am, 1 hora y 30 minutos antes',
       'Las zonas en rojo del mapa son donde no puedes visitar negocios',
-      'Si un negocio nuevo te pide volver otro día, queda en tu ruta ese día',
+      'Si un negocio te pide volver otro día, te sale en tu lista ese día',
     ],
   },
   {

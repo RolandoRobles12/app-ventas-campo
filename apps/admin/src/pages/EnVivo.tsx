@@ -11,7 +11,7 @@ import { prodBadgeStyle } from '../badges';
 const REFRESCO_MS = 60 * 1000;
 
 const ESTADOS = {
-  en_ruta: { texto: 'En ruta', color: '#1c7a4f', fondo: '#dcf1e5' },
+  en_ruta: { texto: 'En campo', color: '#1c7a4f', fondo: '#dcf1e5' },
   inactivo: { texto: 'Sin señal reciente', color: '#94500f', fondo: '#fdecdb' },
   sin_actividad: { texto: 'No ha empezado', color: '#5a665f', fondo: '#eef2ee' },
 } as const;
@@ -57,8 +57,8 @@ export function EnVivo() {
     sin_actividad: items.filter((i) => i.estado === 'sin_actividad').length,
   };
   const visitasHoy = items.reduce((s, i) => s + i.visitasHoy, 0);
-  const planHoy = items.reduce((s, i) => s + i.planHoy, 0);
-  const planHoyVisitados = items.reduce((s, i) => s + i.planHoyVisitados, 0);
+  const metaHoy = items.reduce((s, i) => s + i.metaProspectos + i.metaExternos, 0);
+  const hechasHoy = items.reduce((s, i) => s + Math.min(i.prospectosHoy, i.metaProspectos) + Math.min(i.propiosHoy, i.metaExternos), 0);
 
   // Lleva a "Visitas" con las de hoy, del vendedor elegido o de todos los del
   // filtro actual. Los filtros son compartidos entre pantallas, así que en
@@ -91,11 +91,11 @@ export function EnVivo() {
       <FilterBar sinFechas />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12, marginBottom: 14 }}>
-        <Resumen etiqueta="En ruta ahora" valor={conteo.en_ruta} color="#1c7a4f" />
+        <Resumen etiqueta="En campo ahora" valor={conteo.en_ruta} color="#1c7a4f" />
         <Resumen etiqueta="Sin señal reciente" valor={conteo.inactivo} color="#94500f" />
         <Resumen etiqueta="No han empezado" valor={conteo.sin_actividad} color="#5a665f" />
         <Resumen
-          etiqueta="Visitas hoy" valor={visitasHoy} color="#263238" extra={planHoy ? `${planHoyVisitados} de ${planHoy} paradas planeadas` : undefined}
+          etiqueta="Visitas hoy" valor={visitasHoy} color="#263238" extra={metaHoy ? `${hechasHoy} de ${metaHoy} de la meta del día` : undefined}
           onClick={() => verVisitasHoy()} accion="Ver visitas de hoy →"
         />
       </div>
@@ -124,10 +124,10 @@ export function EnVivo() {
           {items.map((i) => {
             const e = ESTADOS[i.estado];
             const sel = seleccion === i.id;
-            // La meta junta lo planeado en la ruta y los negocios nuevos que
-            // debe encontrar; visitas de ruta de más no cubren los nuevos.
-            const meta = i.planHoy + (i.metaPropios ?? 0);
-            const hechas = Math.min(i.visitasHoy - (i.nuevosHoy ?? 0), i.planHoy) + Math.min(i.propiosHoy ?? 0, i.metaPropios ?? 0);
+            // La meta junta prospectos de su territorio y negocios nuevos que
+            // debe encontrar; prospectos de más no cubren los nuevos.
+            const meta = i.metaProspectos + i.metaExternos;
+            const hechas = Math.min(i.prospectosHoy, i.metaProspectos) + Math.min(i.propiosHoy, i.metaExternos);
             const pct = meta ? Math.min(100, Math.round((hechas / meta) * 100)) : 0;
             return (
               <button
@@ -149,9 +149,8 @@ export function EnVivo() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 }}>
                   <span style={{ fontSize: 20, fontWeight: 600, color: '#263238', fontVariantNumeric: 'tabular-nums' }}>{i.visitasHoy}</span>
                   <span style={{ fontSize: 12.5, color: '#6f7d75', flex: 1 }}>
-                    {!meta ? 'visitas hoy · sin ruta para hoy'
-                      : i.metaPropios ? `visitas · ruta ${Math.min(Math.max(0, i.visitasHoy - i.nuevosHoy), i.planHoy)} de ${i.planHoy} · nuevos ${Math.min(i.propiosHoy, i.metaPropios)} de ${i.metaPropios}`
-                        : `de ${meta} visitas planeadas`}
+                    {!meta ? `visitas hoy · ${i.sinTerritorio ? 'sin territorio ni meta' : 'sin meta para hoy'}`
+                      : `visitas · prospectos ${Math.min(i.prospectosHoy, i.metaProspectos)} de ${i.metaProspectos} · nuevos ${Math.min(i.propiosHoy, i.metaExternos)} de ${i.metaExternos}`}
                   </span>
                   {i.visitasHoy > 0 && (
                     // Un <span> y no un <a>/<button>: la tarjeta entera ya es

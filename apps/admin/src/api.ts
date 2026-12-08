@@ -38,11 +38,46 @@ export interface Vendedor {
   hubManagerNombre: string | null; headNombre: string | null;
   fuente: string | null; bajaEn: string | null; bajaMotivo: string | null;
   rutaConfig: RutaConfig | null;
+  // Metas diarias que fija el líder: prospectos de su lista y negocios
+  // nuevos (externos) que encuentra él. null si aún no tiene.
+  metas: MetasVendedor | null;
   // Vendedor de prueba de un admin: no cuenta en los indicadores.
   prueba?: boolean;
   rutaAnterior: { etiqueta: string; poligonos: ZonaPunto[][] | null } | null;
   // Se graban todas sus sesiones de la app hasta este día (YYYY-MM-DD).
   grabarHasta?: string | null;
+}
+
+export interface MetasVendedor { prospectos: number; externos: number }
+
+// ——— Territorios: listas grandes de negocios del DENUE por municipio ———
+export interface MunicipioRef { cvegeo: string; nombre: string }
+export interface EstadoGeo { cve: string; nombre: string }
+export interface MunicipioGeo { cvegeo: string; cve: string; nombre: string; poblacion: number }
+// Anillos de un contorno en [lng, lat].
+export type ContornoGeo = [number, number][][];
+export interface ImportacionTerritorio {
+  estado: 'pendiente' | 'importando' | 'lista' | 'error';
+  tarea: number; registro: number; tareas: number; recibidos: number; creados: number;
+  enOtroTerritorio: number; yaTrabajados: number; fueraDelRecorte: number; calidad: number;
+  error: string | null; actualizadoEn: string | null;
+}
+export interface Territorio {
+  id: string; nombre: string; productoId: string; estado: string; municipios: MunicipioRef[];
+  recorte: ZonaPunto[] | null; giros: string[]; estratos: number[]; vendedorIds: string[]; activo: boolean;
+  total: number; visitados: number; importacion: ImportacionTerritorio; createdAt: string;
+}
+export interface TerritorioDetalle extends Territorio { porVendedor: { vendedorId: string; visitados: number }[] }
+export interface OpcionesTerritorio { denue: boolean; giros: { giro: string; scian: string[] }[]; estratos: { valor: number; etiqueta: string }[] }
+export interface ConteoTerritorio { total: number; porMunicipio: (MunicipioRef & { total: number })[]; porGiro: { giro: string; total: number }[] }
+export interface TerritorioNuevo {
+  nombre: string; productoId: string; municipios: MunicipioRef[]; recorte: ZonaPunto[] | null;
+  giros: string[]; estratos: number[]; vendedorIds: string[];
+}
+export interface LeadDetalle {
+  id: string; nombre: string; direccion: string; giro: string; claseActividad: string; estrato: string;
+  telefono: string | null; lat: number; lng: number; municipio: string;
+  estado: 'disponible' | 'visitado'; visitadoEn: string | null; vendedorNombre: string | null;
 }
 
 export interface Prospecto {
@@ -51,22 +86,6 @@ export interface Prospecto {
   lat?: number | null; lng?: number | null;
   fechaPlan?: string | null; orden?: number | null; reagendado?: boolean;
   semanaInicio?: string | null; semanaHasta?: string | null;
-}
-
-export interface EstadoRuta {
-  vendedorId: string; pendientes: number; conFecha: number; sinFecha: number; atrasadas: number; hoy: number;
-  hasta: string | null; diasRestantes: number | null; tieneConfig: boolean; zona: string | null; visitasPorDia: number | null;
-}
-
-export interface ItemRuta {
-  negocioId?: string | null; denueId?: string | null;
-  nombre: string; direccion: string; giro?: string | null; telefono?: string | null;
-  lat?: number | null; lng?: number | null; distanciaKm?: number | null;
-  fechaPlan: string; orden: number; manual?: boolean;
-}
-export interface RutaGenerada {
-  items: ItemRuta[]; fechas: string[]; necesarios: number; encontrados: number;
-  centro: ZonaPunto; centros: ZonaPunto[];
 }
 
 export interface ReporteSync {
@@ -87,9 +106,9 @@ export interface EstadoEquipo {
 export type VistaTablero = 'dia' | 'semana' | 'mes' | 'rango';
 export interface BloqueTablero {
   visitas: number; negociosVisitados: number; negociosReales: number; noValidos: number; interesados: number;
-  // meta = metaRuta (planeados) + metaPropios (negocios nuevos a encontrar).
-  meta: number; metaRuta: number; metaPropios: number; rutaVisitados: number; propios: number;
-  metaVisitados: number; avanceMeta: number | null;
+  // meta = metaProspectos + metaExternos (metas diarias × días de trabajo).
+  meta: number; metaProspectos: number; metaExternos: number; prospectosVisitados: number; propios: number;
+  avanceMeta: number | null;
   // null mientras HubSpot no está conectado o falló.
   marcadas: number; confirmadasVisitas: number | null; solicitudes: number | null;
   aprobadas: number | null; rechazadas: number | null; enProceso: number | null;
@@ -135,9 +154,11 @@ export interface EnVivoItem {
   id: string; nombre: string; iniciales: string; color: string; producto: string; zona: string | null;
   estado: 'en_ruta' | 'inactivo' | 'sin_actividad';
   ultimaSenal: string | null; posicion: ZonaPunto | null;
-  visitasHoy: number; planHoy: number; planHoyVisitados: number;
+  visitasHoy: number; sinTerritorio: boolean;
+  // Metas del día (las fija el líder) y su avance.
+  metaProspectos: number; prospectosHoy: number; metaExternos: number;
   // Negocios nuevos de hoy (todos, y los que cuentan para su meta de nuevos).
-  nuevosHoy: number; propiosHoy: number; metaPropios: number;
+  nuevosHoy: number; propiosHoy: number;
   primeraVisita: string | null;
   ultimaVisita: { nombre: string; resultado: string; hora: string } | null;
 }
@@ -332,15 +353,23 @@ export const api = {
   guardarProductosEquipo: (data: { productosCampo?: string[]; giros?: Record<string, string[]> }) =>
     req<EstadoEquipo>('/equipo/productos', { method: 'PUT', body: JSON.stringify(data) }),
 
-  rutasStatus: () => req<{ denue: boolean; googleMaps: boolean }>('/rutas/status'),
-  rutasEstado: (f: { productoIds?: string[]; vendedorIds?: string[] } = {}) =>
-    req<{ hoy: string; items: EstadoRuta[] }>(`/rutas/estado${qs(f)}`),
-  generarRuta: (vendedorId: string, data: { config: RutaConfig; inicio: string; reemplazarPendientes: boolean }) =>
-    req<RutaGenerada>(`/rutas/${vendedorId}/generar`, post(data)),
-  publicarRuta: (vendedorId: string, data: { config: RutaConfig; inicio: string; items: ItemRuta[]; reemplazarPendientes: boolean; centros?: ZonaPunto[] }) =>
-    req<{ creados: number; eliminados: number; desde: string | null; hasta: string | null }>(`/rutas/${vendedorId}/publicar`, post(data)),
-  renovarRuta: (vendedorId: string) =>
-    req<{ creados: number; desde: string | null; hasta: string | null; necesarios: number; encontrados: number }>(`/rutas/${vendedorId}/renovar`, post()),
+  guardarMetas: (vendedorId: string, metas: MetasVendedor) =>
+    req<{ ok: boolean }>(`/vendedores/${vendedorId}/metas`, { method: 'PUT', body: JSON.stringify(metas) }),
+
+  territorios: () => req<Territorio[]>('/territorios'),
+  territorio: (id: string) => req<TerritorioDetalle>(`/territorios/${id}`),
+  opcionesTerritorio: () => req<OpcionesTerritorio>('/territorios/opciones'),
+  estadosGeo: () => req<EstadoGeo[]>('/territorios/geo/estados'),
+  municipiosGeo: (ent: string) => req<MunicipioGeo[]>(`/territorios/geo/municipios/${ent}`),
+  contornoGeo: (cvegeo: string) => req<ContornoGeo>(`/territorios/geo/contorno/${cvegeo}`),
+  contarTerritorio: (data: Pick<TerritorioNuevo, 'municipios' | 'giros' | 'estratos'>) => req<ConteoTerritorio>('/territorios/contar', post(data)),
+  crearTerritorio: (data: TerritorioNuevo) => req<Territorio>('/territorios', post(data)),
+  editarTerritorio: (id: string, data: { nombre?: string; vendedorIds?: string[]; activo?: boolean }) =>
+    req<Territorio>(`/territorios/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  importarTerritorio: (id: string) => req<Territorio>(`/territorios/${id}/importar`, post()),
+  puntosTerritorio: (id: string, despues?: string | null) =>
+    req<{ puntos: [number, number, number][]; ids: string[]; siguiente: string | null }>(`/territorios/${id}/puntos${qs({ despues })}`),
+  leadTerritorio: (id: string, leadId: string) => req<LeadDetalle>(`/territorios/${id}/leads/${encodeURIComponent(leadId)}`),
 
   prospectos: (vendedorId: string) => req<Prospecto[]>(`/prospectos/vendedor/${vendedorId}`),
 

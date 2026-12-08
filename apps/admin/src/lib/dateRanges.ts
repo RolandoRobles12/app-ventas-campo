@@ -81,3 +81,10 @@ export function haceCuanto(isoInstante: string | null): string {
   const d = new Date(isoInstante);
   return `${etiquetaDia(toISODate(d))} ${d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}`;
 }
+
+// Primer día >= `desde` que cae en uno de los días de trabajo (0 = domingo).
+export function siguienteDiaDeTrabajo(desde: string, dias: number[]): string {
+  let f = desde;
+  for (let i = 0; i < 7 && !dias.includes(diaSemana(f)); i++) f = sumarDias(f, 1);
+  return f;
+}

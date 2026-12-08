@@ -3,7 +3,8 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '../../session';
 import { useUbicacion } from '../../ubicacion';
 import { rutaEnCache, useCambiosDeRuta } from '../../offline';
-import { agruparRuta, siguienteParada, textoDistancia } from '../../ruta';
+import { agruparCerca, siguienteParada, textoDistancia } from '../../ruta';
+import { leadsEnCopia } from '../../cerca';
 import { etiquetaDia } from '../../fechas';
 import { resultadoUI } from '../../resultados';
 import { IconCheck, IconInfo, IconReloj, IconSiguiente } from '../../icons';
@@ -29,9 +30,9 @@ interface Estado {
   tuvoBloqueo?: boolean;
 }
 
-// Después de guardar, el siguiente paso natural es ir a la próxima parada:
-// se ofrece directo (la más cercana de lo que queda hoy) para no tener que
-// regresar a la lista y buscarla.
+// Después de guardar, el siguiente paso natural es ir al negocio más
+// cercano que le queda: se ofrece directo para no tener que regresar a la
+// lista y buscarlo.
 export function VisitaExito() {
   const navigate = useNavigate();
   const { state, key } = useLocation();
@@ -44,7 +45,7 @@ export function VisitaExito() {
 
   const siguiente = useMemo(() => {
     if (!vendedor || s.practica) return null;
-    return siguienteParada(agruparRuta(rutaEnCache(vendedor.id) ?? [], posicion)) ?? null;
+    return siguienteParada(agruparCerca(rutaEnCache(vendedor.id) ?? [], leadsEnCopia(vendedor.id), posicion)) ?? null;
     // `cambios` recalcula cuando la marca local de esta visita ya se guardó.
   }, [vendedor, posicion, cambios]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -86,7 +87,7 @@ export function VisitaExito() {
           <span style={{ color: '#c96a1e', flex: 'none', display: 'flex' }}><IconInfo size={24} /></span>
           <span style={{ fontSize: 15, fontWeight: 600, color: '#8a5a1e', lineHeight: 1.45 }}>
             <b style={{ display: 'block', fontWeight: 800 }}>
-              {s.duplicado === 'en_tu_ruta' ? 'Este negocio ya estaba en tu ruta.'
+              {s.duplicado === 'en_tu_ruta' ? 'Este negocio ya estaba en tu lista.'
                 : s.duplicado === 'ruta_de_otro' ? 'Este negocio ya está asignado a otro compañero.'
                   : 'Este negocio ya se visitó hace poco.'}
             </b>
@@ -105,14 +106,14 @@ export function VisitaExito() {
                   : s.solicitud === 'pendiente' ? 'La solicitud quedó sin ligar.'
                     : 'No pudimos ligar la solicitud ahora.'}
             </b>
-            La visita se guardó. Cuando aparezca la solicitud, lígala desde Mi ruta; si no, se liga sola.
+            La visita se guardó. Cuando aparezca la solicitud, lígala desde Cerca de ti; si no, se liga sola.
           </span>
         </div>
       )}
 
       {s.practica && (
         <div style={{ marginTop: 20, width: '100%', background: '#fff', border: '1px solid #dfe9e2', borderRadius: 16, padding: '16px 18px', textAlign: 'left', fontSize: 16, fontWeight: 600, color: '#3a4a41', lineHeight: 1.5 }}>
-          Esta fue de práctica: no se guardó ni cuenta para tu meta. En una visita real, aquí te mostramos tu siguiente parada para que sigas sin regresar a la lista.
+          Esta fue de práctica: no se guardó ni cuenta para tu meta. En una visita real, aquí te mostramos el negocio más cercano para que sigas sin regresar a la lista.
           <div style={{ fontWeight: 800, color: '#15703f', marginTop: 8 }}>¡Ya estás listo para las de verdad! 💪</div>
         </div>
       )}
@@ -121,7 +122,7 @@ export function VisitaExito() {
 
       {s.practica ? null : siguiente ? (
         <section className="card aparecer" style={{ marginTop: 26, width: '100%', padding: 18, textAlign: 'left' }}>
-          <div className="section-title" style={{ marginBottom: 8 }}>Siguiente parada</div>
+          <div className="section-title" style={{ marginBottom: 8 }}>El más cercano</div>
           <div style={{ fontSize: 21, fontWeight: 800, color: 'var(--ink-900)' }}>{siguiente.nombre}</div>
           <div className="ellipsis" style={{ fontSize: 15, fontWeight: 500, color: '#6f7d75', marginTop: 4 }}>
             {[textoDistancia(siguiente.distanciaM) && `a ${textoDistancia(siguiente.distanciaM)}`, siguiente.direccion].filter(Boolean).join(' · ')}
@@ -131,15 +132,15 @@ export function VisitaExito() {
             style={{ width: '100%', marginTop: 16, minHeight: 60 }}
             onClick={() => navigate(`/visita/${siguiente.id}`, { replace: true, state: { prospecto: siguiente } })}
           >
-            Ir a la siguiente <IconSiguiente size={22} stroke={2.8} />
+            Visitar este <IconSiguiente size={22} stroke={2.8} />
           </button>
         </section>
       ) : (
-        <p style={{ marginTop: 26, fontSize: 16, fontWeight: 700, color: '#15703f' }}>No te quedan paradas pendientes para hoy. 🎉</p>
+        <p style={{ marginTop: 26, fontSize: 16, fontWeight: 700, color: '#15703f' }}>No te quedan negocios pendientes cerca. 🎉</p>
       )}
 
       <button className="btn btn-secondary tap" style={{ width: '100%', marginTop: 12 }} onClick={() => navigate('/', { replace: true })}>
-        Volver a mi ruta
+        Volver a Cerca de ti
       </button>
     </div>
   );
