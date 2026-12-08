@@ -12,6 +12,7 @@ import { buscarDuplicado, type MotivoDuplicado } from '../duplicados.js';
 import { leerConfigApp } from '../configApp.js';
 import { sospechasGps, type SospechaGps } from '../sospechaGps.js';
 import { ligar, SOLICITUD, type ResultadoLigar, type Vinculo } from '../solicitudes.js';
+import { idsDePrueba } from '../prueba.js';
 import { COL_LEADS, COL_TERRITORIOS, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.js';
 
 export const visitasRouter = Router();
@@ -102,6 +103,13 @@ interface ProspectoDoc {
 // de dueño. Devuelve el prospecto suyo y si el negocio ya era de otro.
 async function tomarLead(leadId: string, vendedorId: string): Promise<{ prospecto: ProspectoDoc & { id: string }; deOtro: boolean } | null> {
   const leadRef = db.collection(COL_LEADS).doc(leadId);
+  // Un vendedor de prueba no se queda con el negocio: a los reales les sigue
+  // saliendo. Se reutiliza su prospecto si ya lo había visitado.
+  const prueba = (await idsDePrueba()).has(vendedorId);
+  if (prueba) {
+    const ya = await db.collection('prospectos').where('vendedorId', '==', vendedorId).where('leadId', '==', leadId).limit(1).get();
+    if (!ya.empty) return { prospecto: { id: ya.docs[0].id, ...(ya.docs[0].data() as ProspectoDoc) }, deOtro: false };
+  }
   return db.runTransaction(async (tx) => {
     const d = await tx.get(leadRef);
     if (!d.exists) return null;
@@ -119,7 +127,7 @@ async function tomarLead(leadId: string, vendedorId: string): Promise<{ prospect
       estado: 'por_visitar', createdAt: Timestamp.now(),
     };
     tx.set(pRef, data);
-    if (!deOtro) {
+    if (!deOtro && !prueba) {
       tx.update(leadRef, { estado: 'visitado', visitadoPor: vendedorId, visitadoEn: Timestamp.now(), prospectoId: pRef.id });
       if (l.estado === 'disponible') tx.update(db.collection(COL_TERRITORIOS).doc(l.territorioId), { visitados: FieldValue.increment(1) });
     }

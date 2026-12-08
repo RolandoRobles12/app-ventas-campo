@@ -276,7 +276,11 @@ export function PlannerMap({
   useEffect(() => {
     if (!listo) return;
     const zonas = areas.flatMap((a) => a.poligono ?? (a.centro ? [a.centro] : []));
-    encuadrar([...zonas, ...preview, ...(preview.length ? [] : existentes)], true);
+    const base = [...zonas, ...preview, ...(preview.length ? [] : existentes)];
+    // Sin zonas de ruta ni negocios (p. ej. la página de zonas prohibidas):
+    // la que se edita o, si no, todas las prohibidas.
+    const respaldo = editandoRestringida?.length ? editandoRestringida : restringidas.filter((r) => !r.tenue).flatMap((r) => r.puntos);
+    encuadrar(base.length ? base : respaldo, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [encuadrarToken, listo]);
   useEffect(() => {

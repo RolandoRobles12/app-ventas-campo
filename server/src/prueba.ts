@@ -1,4 +1,4 @@
-import { db, Timestamp } from './db.js';
+import { db, FieldValue, Timestamp } from './db.js';
 import { chunkArray } from './firestore-helpers.js';
 import { colorPara, inicialesDe } from './equipo.js';
 import { bucket } from './storageBucket.js';
@@ -65,6 +65,16 @@ export async function borrarVendedorPrueba(vendedorId: string): Promise<Record<s
     const quedan = (z.get('vendedorIds') as string[]).filter((id) => id !== vendedorId);
     if (quedan.length) await z.ref.update({ vendedorIds: quedan }); else await z.ref.delete();
   }
+  // Sale de los territorios. (Sus visitas no se quedan con negocios del
+  // territorio, pero por si alguno quedó a su nombre, se libera.)
+  const territorios = await db.collection('territorios').where('vendedorIds', 'array-contains', vendedorId).get();
+  for (const t of territorios.docs) await t.ref.update({ vendedorIds: FieldValue.arrayRemove(vendedorId) });
+  const leads = await db.collection('leads').where('visitadoPor', '==', vendedorId).select('territorioId').get();
+  for (const l of leads.docs) {
+    await l.ref.update({ estado: 'disponible', visitadoPor: null, visitadoEn: null, prospectoId: null });
+    await db.collection('territorios').doc(l.get('territorioId')).update({ visitados: FieldValue.increment(-1) }).catch(() => {});
+  }
+  conteo.leads = leads.size;
   await db.collection('opinionEstado').doc(vendedorId).delete();
   // Fotos de sus visitas y notas de voz (mejor esfuerzo: si Storage no responde, se quedan).
   try {

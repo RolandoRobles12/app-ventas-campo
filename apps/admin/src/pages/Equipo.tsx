@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, type EstadoEquipo, type EstadoRuta, type ReporteSync, type Vendedor } from '../api';
+import { api, type EstadoEquipo, type ReporteSync, type Territorio, type Vendedor } from '../api';
 import { useSession } from '../session';
 import { useFilters } from '../filters';
 import { useToast } from '../toast';
@@ -8,20 +8,20 @@ import { FilterBar, PageHeader } from '../components/FilterBar';
 import { MultiSelectDropdown } from '../components/MultiSelectDropdown';
 import { Aviso, Avatar, Card, Modal, boton } from '../components/ui';
 import { prodBadgeStyle } from '../badges';
-import { etiquetaDia, haceCuanto } from '../lib/dateRanges';
+import { haceCuanto } from '../lib/dateRanges';
 
 const SIN_DATO = '(sin dato)';
 
 // El equipo de campo es exactamente quien está activo en la base de
 // colaboradores de aviva-recruiting: aquí se ve la conexión, qué productos
-// cuentan como "de campo" y el equipo activo con su ruta. Las bajas no se
+// cuentan como "de campo" y el equipo activo con su territorio y metas. Las bajas no se
 // gestionan aquí: quien deja de estar activo allá simplemente deja de
 // aparecer (y de poder entrar a la app).
 export function Equipo() {
   const { vendedores, fProductos, fVendedores, reload } = useFilters();
   const { showToast } = useToast();
   const [estado, setEstado] = useState<EstadoEquipo | null>(null);
-  const [rutas, setRutas] = useState<Map<string, EstadoRuta>>(new Map());
+  const [territorios, setTerritorios] = useState<Territorio[]>([]);
   const [sincronizando, setSincronizando] = useState(false);
   const [busqueda, setBusqueda] = useState('');
   const [fHubs, setFHubs] = useState<string[]>([]);
@@ -30,7 +30,7 @@ export function Equipo() {
 
   const cargar = () => {
     api.equipo().then(setEstado).catch(() => {});
-    api.rutasEstado().then((r) => setRutas(new Map(r.items.map((i) => [i.vendedorId, i])))).catch(() => {});
+    api.territorios().then(setTerritorios).catch(() => {});
   };
   useEffect(cargar, []);
 
@@ -138,11 +138,11 @@ export function Equipo() {
           <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Buscar por nombre, correo, zona o tienda…" style={{ border: '1px solid #d9e1db', borderRadius: 8, padding: '8px 12px', fontSize: 13, width: 280 }} />
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, padding: '10px 16px', fontSize: 12, fontWeight: 600, color: '#6f7d75', borderBottom: '1px solid #eef2ee' }}>
-          <div>Vendedor</div><div>Producto y puesto</div><div>Zona / tienda</div><div>Hub manager</div><div style={{ textAlign: 'right' }}>Pendientes</div><div>Ruta</div>
+          <div>Vendedor</div><div>Producto y puesto</div><div>Zona / tienda</div><div>Hub manager</div><div>Metas / día</div><div>Territorio</div>
         </div>
         {lista.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: '#9aa39c', fontSize: 13 }}>Nadie coincide con estos filtros.</div>}
         {lista.map((v) => {
-          const r = rutas.get(v.id);
+          const ts = territorios.filter((t) => t.activo && t.vendedorIds.includes(v.id));
           return (
             <div key={v.id} className="rowh" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 12, alignItems: 'center', padding: '10px 16px', borderBottom: '1px solid #f2f5f2', fontSize: 13 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
@@ -163,12 +163,12 @@ export function Equipo() {
                 {v.tienda && <div style={{ fontSize: 11.5, color: '#9aa39c', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.tienda}</div>}
               </div>
               <div style={{ color: '#5a665f', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.hubManagerNombre || '—'}</div>
-              <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{r?.pendientes ?? 0}</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 12, color: r?.hasta ? '#1c7a4f' : '#a8322a', whiteSpace: 'nowrap' }}>
-                  {r?.hasta ? `Hasta ${etiquetaDia(r.hasta).toLowerCase()}` : r?.pendientes ? 'Sin fechas' : 'Sin ruta'}
-                </span>
-                <Link to={`/rutas/${v.id}`} style={{ fontSize: 12.5, fontWeight: 600 }}>{v.rutaConfig ? 'Ajustar' : 'Planear'} →</Link>
+              <div style={{ fontSize: 12.5, color: v.metas ? '#3a4a41' : '#a8322a', whiteSpace: 'nowrap' }} title="Prospectos + negocios nuevos al día">
+                {v.metas ? `${v.metas.prospectos} + ${v.metas.externos} nuevos` : 'Sin metas'}
+              </div>
+              <div style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 12.5 }}>
+                {ts.length ? ts.map((t, i) => <span key={t.id}>{i ? ', ' : ''}<Link to={`/territorios/${t.id}`} style={{ fontWeight: 600 }}>{t.nombre}</Link></span>)
+                  : <Link to="/territorios" style={{ color: '#a8322a', fontWeight: 600 }}>Sin territorio →</Link>}
               </div>
             </div>
           );
@@ -209,11 +209,11 @@ function VendedoresPrueba({ vendedores, productos, onCambio }: {
     }
   };
   const borrar = async (v: Vendedor) => {
-    if (!window.confirm(`¿Borrar a ${v.nombre} y todo lo que registró (visitas, rutas, llamadas, ubicaciones)? No se puede deshacer.`)) return;
+    if (!window.confirm(`¿Borrar a ${v.nombre} y todo lo que registró (visitas, prospectos, llamadas, ubicaciones)? No se puede deshacer.`)) return;
     try {
       const r = await api.borrarVendedorPrueba(v.id);
       onCambio();
-      showToast(`Vendedor de prueba borrado · ${r.borrados.visitas ?? 0} visitas y ${r.borrados.prospectos ?? 0} negocios de su ruta`);
+      showToast(`Vendedor de prueba borrado · ${r.borrados.visitas ?? 0} visitas y ${r.borrados.prospectos ?? 0} prospectos`);
     } catch (err: any) {
       showToast(err.message || 'No se pudo borrar', 'error');
     }
@@ -231,7 +231,7 @@ function VendedoresPrueba({ vendedores, productos, onCambio }: {
             <div style={{ fontWeight: 600, color: '#263238' }}>{v.nombre} <span style={{ fontWeight: 400, color: '#8a978f' }}>· {v.producto}</span></div>
             <div style={{ fontSize: 11.5, color: '#8a978f', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v.email}</div>
           </div>
-          <Link to={`/rutas/${v.id}`} style={{ fontSize: 12.5, fontWeight: 600 }}>Ruta →</Link>
+          <Link to="/territorios" style={{ fontSize: 12.5, fontWeight: 600 }}>Metas →</Link>
           <button style={{ ...boton.peligro, padding: '5px 9px', fontSize: 12 }} onClick={() => borrar(v)}>Borrar</button>
         </div>
       ))}
@@ -300,7 +300,7 @@ function RegistroVisitas() {
   );
 }
 
-const GRID = 'minmax(220px, 1.6fr) minmax(160px, 1.2fr) minmax(140px, 1.2fr) minmax(120px, 1fr) 80px 190px';
+const GRID = 'minmax(220px, 1.6fr) minmax(160px, 1.2fr) minmax(140px, 1.2fr) minmax(120px, 1fr) 120px 180px';
 
 function ReporteVista({ r }: { r: ReporteSync }) {
   const [verDetalle, setVerDetalle] = useState(false);
@@ -362,7 +362,7 @@ function EditarProductos({ estado, onClose, onGuardado }: { estado: EstadoEquipo
   return (
     <Modal
       titulo="Productos de campo" ancho={640}
-      subtitulo="Marca qué productos tienen vendedores de campo y qué giros del DENUE busca cada uno al planear rutas. Los cambios aplican en la siguiente sincronización."
+      subtitulo="Marca qué productos tienen vendedores de campo y qué giros del DENUE salen elegidos al crear un territorio. Los cambios aplican en la siguiente sincronización."
       onClose={onClose}
       pie={<><button style={boton.suave} onClick={onClose}>Cancelar</button><button style={boton.primario} onClick={guardar} disabled={guardando}>{guardando ? 'Guardando…' : 'Guardar'}</button></>}
     >

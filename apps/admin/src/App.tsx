@@ -9,8 +9,10 @@ import { NoAdmin } from './pages/NoAdmin';
 import { EnVivo } from './pages/EnVivo';
 import { Visitas } from './pages/Visitas';
 import { Llamadas } from './pages/Llamadas';
-import { Rutas } from './pages/Rutas';
-import { Planeador } from './pages/Planeador';
+import { Territorios } from './pages/Territorios';
+import { TerritorioNuevo } from './pages/TerritorioNuevo';
+import { Territorio } from './pages/Territorio';
+import { ZonasVendedor } from './pages/ZonasVendedor';
 import { Equipo } from './pages/Equipo';
 import { Usuarios } from './pages/Usuarios';
 import { Uso } from './pages/Uso';
@@ -35,8 +37,11 @@ function AppShell() {
             <Route path="/llamadas" element={<Llamadas />} />
             <Route path="/uso" element={<Uso />} />
             <Route path="/opiniones" element={<Opiniones />} />
-            <Route path="/rutas" element={<Rutas />} />
-            <Route path="/rutas/:vendedorId" element={<Planeador />} />
+            <Route path="/territorios" element={<Territorios />} />
+            <Route path="/territorios/nuevo" element={<TerritorioNuevo />} />
+            <Route path="/territorios/:id" element={<Territorio />} />
+            <Route path="/zonas/:vendedorId" element={<ZonasVendedor />} />
+            <Route path="/rutas/*" element={<Navigate to="/territorios" replace />} />
             <Route path="/equipo" element={<Equipo />} />
             <Route path="/usuarios" element={<Usuarios />} />
             <Route path="*" element={<Navigate to="/tablero" replace />} />
