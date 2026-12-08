@@ -8,6 +8,8 @@ export interface Vendedor {
   producto: string;
   zona: string | null;
   rutaConfig: { visitasPorDia: number; propiosPorDia?: number; dias: number[]; zonas: { etiqueta: string }[] } | null;
+  // Metas diarias que fija su líder: prospectos y negocios nuevos.
+  metas?: { prospectos: number; externos: number } | null;
   // Vendedor de prueba de un admin (sus datos no cuentan en los indicadores).
   prueba?: boolean;
   // Cuándo vio el recorrido de bienvenida (null: todavía no).
@@ -30,6 +32,9 @@ export interface Prospecto {
   telefono?: string | null;
   origen: string;
   estado: 'por_visitar' | 'visitado';
+  // Prospecto de su territorio que todavía no es de nadie (id "lead:<leadId>"):
+  // al registrar la visita se manda leadId y el primero que lo visita se lo queda.
+  leadId?: string;
   lat?: number | null;
   lng?: number | null;
   // Día en que le toca (YYYY-MM-DD) y número de parada ese día; los pone el
@@ -96,12 +101,24 @@ export interface Antecedente {
   propia: boolean;
 }
 
+// Un prospecto de sus territorios, con la distancia a donde lo pidió.
+export interface LeadCercano {
+  id: string; territorioId: string; negocioId: string; nombre: string; direccion: string; giro: string; telefono: string | null;
+  lat: number; lng: number; distanciaM: number;
+}
+export interface RespuestaCerca { items: LeadCercano[]; radioM: number; hayMas: boolean; sinTerritorio: boolean }
+
 export interface Progreso {
   hoy: string;
   visitasHoy: number;
   visitasPorDia: number | null;
-  // Meta de negocios nuevos de hoy (0: no tiene) y cuántos lleva. Servidores
-  // anteriores no los mandan.
+  // Metas del día que fija su líder (null: no tiene; 0 en su día de descanso)
+  // y cuántos prospectos distintos lleva. Servidores anteriores no los mandan.
+  metaProspectos?: number | null;
+  metaExternos?: number | null;
+  prospectosHoy?: number;
+  trabajaHoy?: boolean;
+  // Meta de negocios nuevos de hoy (0: no tiene) y cuántos lleva.
   propiosPorDia?: number;
   nuevosHoy?: number;
   propiosHoy?: number;
@@ -144,6 +161,12 @@ export const api = {
   me: () => req<{ email: string; vendedor: Vendedor | null; baja: boolean }>('/auth/me'),
   prospectos: (vendedorId: string) => req<Prospecto[]>(`/prospectos/vendedor/${vendedorId}`),
   progreso: (vendedorId: string) => req<Progreso>(`/progreso/${vendedorId}`),
+  leadsCerca: (vendedorId: string, p: { lat: number; lng: number }, limite: number) =>
+    req<RespuestaCerca>(`/leads/cerca?${new URLSearchParams({ vendedorId, lat: String(p.lat), lng: String(p.lng), limite: String(limite) })}`),
+  leadsArea: (vendedorId: string, p: { lat: number; lng: number }, radio: number) =>
+    req<{ puntos: [number, number][]; ids: string[]; recortado: boolean }>(`/leads/area?${new URLSearchParams({ vendedorId, lat: String(p.lat), lng: String(p.lng), radio: String(Math.round(radio)) })}`),
+  lead: (vendedorId: string, leadId: string) =>
+    req<Omit<LeadCercano, 'distanciaM'> & { estado: 'disponible' | 'visitado' }>(`/leads/${encodeURIComponent(leadId)}?vendedorId=${encodeURIComponent(vendedorId)}`),
   antecedentes: (vendedorId: string, prospectoIds: string[]) =>
     req<Record<string, Antecedente[]>>(`/prospectos/vendedor/${vendedorId}/antecedentes?ids=${prospectoIds.map(encodeURIComponent).join(',')}`),
   registrarVisita: (data: Record<string, unknown>) =>

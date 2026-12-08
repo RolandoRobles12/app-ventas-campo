@@ -1,8 +1,8 @@
 import { NavLink } from 'react-router-dom';
-import { IconHistorial, IconMapa, IconRuta } from '../icons';
+import { IconHistorial, IconMapa, IconPin } from '../icons';
 
 const items = [
-  { to: '/', label: 'Mi ruta', Icon: IconRuta, tour: 'nav-ruta' },
+  { to: '/', label: 'Cerca de ti', Icon: IconPin, tour: 'nav-ruta' },
   { to: '/mapa', label: 'Mapa', Icon: IconMapa, tour: 'nav-mapa' },
   { to: '/historial', label: 'Historial', Icon: IconHistorial, tour: 'nav-historial' },
 ];

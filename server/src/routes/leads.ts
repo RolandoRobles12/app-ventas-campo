@@ -21,7 +21,7 @@ const MAX_PUNTOS_AREA = 4000;
 const RADIO_AREA_MAX = 8000;
 
 export interface LeadCercano {
-  id: string; territorioId: string; nombre: string; direccion: string; giro: string; telefono: string | null;
+  id: string; territorioId: string; negocioId: string; nombre: string; direccion: string; giro: string; telefono: string | null;
   lat: number; lng: number; distanciaM: number;
 }
 
@@ -44,7 +44,7 @@ async function disponiblesEnRadio(territorios: string[], centro: [number, number
       if (l.lat == null || l.lng == null) continue;
       const distanciaM = distanceBetween([l.lat, l.lng], centro) * 1000;
       if (distanciaM > radioM || dentroDeAlguna(l, fuera)) continue;
-      out.push({ id: d.id, territorioId: l.territorioId, nombre: l.nombre, direccion: l.direccion, giro: l.giro, telefono: l.telefono, lat: l.lat, lng: l.lng, distanciaM: Math.round(distanciaM) });
+      out.push({ id: d.id, territorioId: l.territorioId, negocioId: l.negocioId, nombre: l.nombre, direccion: l.direccion, giro: l.giro, telefono: l.telefono, lat: l.lat, lng: l.lng, distanciaM: Math.round(distanciaM) });
     }
   }
   return out.sort((a, b) => a.distanciaM - b.distanciaM);
@@ -97,5 +97,5 @@ leadsRouter.get('/:id', async (req, res) => {
   const territorios = await territoriosDeVendedor(vendedorId);
   if (!d.exists || !territorios.includes(d.get('territorioId'))) return res.status(404).json({ error: 'NOT_FOUND', message: 'Ese negocio ya no está en tu lista.' });
   const l = d.data() as LeadDoc;
-  res.json({ id: d.id, territorioId: l.territorioId, nombre: l.nombre, direccion: l.direccion, giro: l.giro, telefono: l.telefono, lat: l.lat, lng: l.lng, estado: l.estado });
+  res.json({ id: d.id, territorioId: l.territorioId, negocioId: l.negocioId, nombre: l.nombre, direccion: l.direccion, giro: l.giro, telefono: l.telefono, lat: l.lat, lng: l.lng, estado: l.estado });
 });

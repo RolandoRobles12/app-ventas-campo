@@ -159,8 +159,8 @@ export function ComoLlegar() {
   if (!prospecto) {
     return (
       <div style={{ padding: 28, textAlign: 'center' }}>
-        <p style={{ fontSize: 16, color: '#6f7d75', fontWeight: 600 }}>No encontramos este negocio en tu ruta.</p>
-        <button className="btn btn-primary tap" onClick={() => navigate('/')}>Volver a mi ruta</button>
+        <p style={{ fontSize: 16, color: '#6f7d75', fontWeight: 600 }}>No encontramos este negocio en tu lista.</p>
+        <button className="btn btn-primary tap" onClick={() => navigate('/')}>Volver a Cerca de ti</button>
       </div>
     );
   }

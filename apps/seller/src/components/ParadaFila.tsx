@@ -4,7 +4,7 @@ import { horaCita, textoDistancia, textoHora } from '../ruta';
 import { etiquetaDia, fechaLocal } from '../fechas';
 import { IconCheck, IconSiguiente } from '../icons';
 
-// Una parada de la ruta. Toda la fila es el botón (objetivo táctil grande):
+// Un negocio de su lista (suyo o de su territorio). Toda la fila es el botón (objetivo táctil grande):
 // abre el registro de visita de ese negocio.
 export function ParadaFila({ parada, numero, hecha = false }: { parada: Parada; numero?: number; hecha?: boolean }) {
   const navigate = useNavigate();
@@ -51,7 +51,9 @@ export function ParadaFila({ parada, numero, hecha = false }: { parada: Parada; 
               </span>
             )}
             {parada.reagendado && !hora && (
-              <span style={{ fontSize: 12, fontWeight: 800, color: '#1d5fae', background: '#e2ecfb', padding: '3px 9px', borderRadius: 10 }}>Reagendada</span>
+              <span style={{ fontSize: 12, fontWeight: 800, color: '#1d5fae', background: '#e2ecfb', padding: '3px 9px', borderRadius: 10 }}>
+                {parada.fechaPlan && parada.fechaPlan > fechaLocal() ? `Volver ${etiquetaDia(parada.fechaPlan).toLowerCase()}` : 'Te pidió volver hoy'}
+              </span>
             )}
           </span>
         )}
