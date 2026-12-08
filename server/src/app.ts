@@ -14,7 +14,8 @@ import { usuariosRouter } from './routes/usuarios.js';
 import { productosRouter } from './routes/productos.js';
 import { vendedoresRouter } from './routes/vendedores.js';
 import { equipoRouter } from './routes/equipo.js';
-import { rutasRouter } from './routes/rutas.js';
+import { territoriosRouter } from './routes/territorios.js';
+import { leadsRouter } from './routes/leads.js';
 import { prospectosRouter } from './routes/prospectos.js';
 import { visitasRouter } from './routes/visitas.js';
 import { ubicacionesRouter } from './routes/ubicaciones.js';
@@ -50,7 +51,7 @@ app.use('/api/usuarios', requireAdmin, usuariosRouter);
 app.use('/api/productos', requireAdmin, productosRouter);
 app.use('/api/vendedores', requireAdmin, vendedoresRouter);
 app.use('/api/equipo', requireAdmin, equipoRouter);
-app.use('/api/rutas', requireAdmin, rutasRouter);
+app.use('/api/territorios', requireAdmin, territoriosRouter);
 app.use('/api/tablero', requireAdmin, tableroRouter);
 app.use('/api/mapa', requireAdmin, mapaRouter);
 app.use('/api/seguimiento', requireAdmin, seguimientoRouter);
@@ -60,6 +61,7 @@ app.use('/api/seguimiento', requireAdmin, seguimientoRouter);
 // vendedor (cada quien el suyo, igual que prospectos/visitas). En `llamadas`
 // el vendedor registra las suyas y el admin las consulta.
 app.use('/api/prospectos', prospectosRouter);
+app.use('/api/leads', leadsRouter);
 app.use('/api/visitas', visitasRouter);
 app.use('/api/ubicaciones', ubicacionesRouter);
 app.use('/api/progreso', progresoRouter);

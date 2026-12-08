@@ -3,8 +3,7 @@ import { db, Timestamp } from '../db.js';
 import { chunkArray, parseCsvParam } from '../firestore-helpers.js';
 import { diasEntre, esFechaIso, fechaMx, hoyMx, inicioDiaMx, sumarDias, diaSemana } from '../fechas.js';
 import { getVendedoresDocs, resolveVendedorIds } from './_filters.js';
-import { productosPorId, type VendedorDoc } from './vendedores.js';
-import { configGuardada } from '../rutas/planificador.js';
+import { diasDeTrabajo, metasDe, productosPorId, type VendedorDoc } from './vendedores.js';
 import { idsDePrueba } from '../prueba.js';
 import { dealsDeCampo, dealsPorId, hubspotConfigurado, ownersPorEmail, type DealCampo } from '../integrations/hubspot.js';
 
@@ -67,11 +66,9 @@ function motivoSinComprobar(v: { ubicacionValida?: boolean | null; esNegocioNuev
   return v.gpsAccuracy == null ? 'sin_gps' : 'sin_ubicacion';
 }
 
-export interface PlaneadoMetrica {
-  vendedorId: string;
-  estado: string;
-  fechaPlan: string;
-}
+// Meta del periodo de un grupo de vendedores: sus metas diarias (las que
+// fija el líder) por cada día de trabajo del periodo.
+export interface MetaPeriodo { prospectos: number; externos: number }
 
 // ---------- Periodos ----------
 
@@ -201,16 +198,6 @@ async function contarVisitas(ids: string[] | null, r: Rango): Promise<number> {
   return snaps.reduce((s, x) => s + x.data().count, 0);
 }
 
-// Negocios que la ruta planeó para el periodo (la meta). Se lee por fecha
-// (un solo rango) y se filtra el vendedor en memoria.
-async function planeadosEnRango(desde: string, hasta: string, ids: Set<string>): Promise<PlaneadoMetrica[]> {
-  if (desde > hasta) return [];
-  const snap = await db.collection('prospectos')
-    .where('fechaPlan', '>=', desde).where('fechaPlan', '<=', hasta)
-    .select('vendedorId', 'estado', 'fechaPlan').get();
-  return snap.docs.map((d) => d.data() as PlaneadoMetrica).filter((p) => ids.has(p.vendedorId));
-}
-
 // ---------- Confirmación contra HubSpot ----------
 
 // Las solicitudes ligadas a mano (o solas) que no salieron en la búsqueda
@@ -325,22 +312,30 @@ function solicitudesDe(solicitudes: VisitaTablero[], ctx: Contexto) {
   };
 }
 
-// Meta de negocios nuevos del periodo: los que cada vendedor debe encontrar
-// por día (su config actual) por cada día que tuvo ruta planeada.
-function metaPropiosDe(planeados: PlaneadoMetrica[], propiosPorDia: Map<string, number>): number {
-  const dias = new Map<string, Set<string>>();
-  for (const p of planeados) {
-    if (!propiosPorDia.get(p.vendedorId)) continue;
-    const s = dias.get(p.vendedorId) ?? new Set<string>();
-    s.add(p.fechaPlan);
-    dias.set(p.vendedorId, s);
+// Días de trabajo de cada vendedor en el periodo × sus metas diarias. Se
+// usan las metas de hoy también para periodos pasados (no hay historial).
+function metasEnRango(vendedores: (VendedorDoc & { id: string })[], desde: string, hasta: string): Map<string, MetaPeriodo> {
+  const out = new Map<string, MetaPeriodo>();
+  if (desde > hasta) return out;
+  const n = diasEntre(desde, hasta) + 1;
+  for (const v of vendedores) {
+    const metas = v.estado === 'Baja' ? null : metasDe(v);
+    if (!metas) continue;
+    const dias = diasDeTrabajo(v);
+    let trabajo = 0;
+    for (let i = 0; i < n; i++) if (dias.includes(diaSemana(sumarDias(desde, i)))) trabajo++;
+    out.set(v.id, { prospectos: metas.prospectos * trabajo, externos: metas.externos * trabajo });
   }
-  let total = 0;
-  for (const [id, s] of dias) total += s.size * (propiosPorDia.get(id) ?? 0);
-  return total;
+  return out;
 }
 
-function bloque(visitas: VisitaTablero[], solicitudes: VisitaTablero[], planeados: PlaneadoMetrica[], ctx: Contexto, metaPropios = 0) {
+const sumarMetas = (metas: Map<string, MetaPeriodo>, ids: Iterable<string>): MetaPeriodo => {
+  const t = { prospectos: 0, externos: 0 };
+  for (const id of ids) { const m = metas.get(id); if (m) { t.prospectos += m.prospectos; t.externos += m.externos; } }
+  return t;
+};
+
+function bloque(visitas: VisitaTablero[], solicitudes: VisitaTablero[], metas: MetaPeriodo, ctx: Contexto) {
   // Por negocio, el resultado de su última visita del periodo dice si era
   // un negocio real; con que alguna visita haya mostrado interés, cuenta
   // como interesado.
@@ -359,10 +354,11 @@ function bloque(visitas: VisitaTablero[], solicitudes: VisitaTablero[], planeado
     else if (v.sinComprobar === 'sin_ubicacion') sinComprobar.sinUbicacion++;
   }
   const negociosVisitados = ultima.size;
-  const rutaVisitados = new Set(visitas.filter((v) => !v.nuevo).map((v) => v.negocio)).size;
+  const prospectosVisitados = new Set(visitas.filter((v) => !v.nuevo).map((v) => v.negocio)).size;
   const propios = new Set(visitas.filter((v) => v.propio).map((v) => v.negocio)).size;
-  const metaRuta = planeados.length;
-  const meta = metaRuta + metaPropios;
+  const metaProspectos = metas.prospectos;
+  const metaExternos = metas.externos;
+  const meta = metaProspectos + metaExternos;
   const noValidos = [...ultima.values()].filter((v) => v.resultado === NO_VALIDO).length;
   const negociosReales = negociosVisitados - noValidos;
   const s = solicitudesDe(solicitudes, ctx);
@@ -372,15 +368,15 @@ function bloque(visitas: VisitaTablero[], solicitudes: VisitaTablero[], planeado
     negociosReales,
     noValidos,
     interesados: interesados.size,
-    // Meta = lo planeado en la ruta + los negocios nuevos que debían encontrar.
-    // Visitas de ruta de más no compensan los nuevos que falten (ni al revés).
+    // Meta = prospectos de su lista + negocios nuevos (externos) que debían
+    // encontrar, según las metas diarias del líder. Prospectos de más no
+    // compensan los nuevos que falten (ni al revés).
     meta,
-    metaRuta,
-    metaPropios,
-    rutaVisitados,
+    metaProspectos,
+    metaExternos,
+    prospectosVisitados,
     propios,
-    metaVisitados: planeados.filter((p) => p.estado === 'visitado').length,
-    avanceMeta: pct1(Math.min(rutaVisitados, metaRuta) + Math.min(propios, metaPropios), meta),
+    avanceMeta: pct1(Math.min(prospectosVisitados, metaProspectos) + Math.min(propios, metaExternos), meta),
     ...s,
     conversion: s.solicitudes != null ? pct1(s.solicitudes, negociosReales) : null,
     aprobacion: s.aprobadas != null ? pct1(s.aprobadas, s.aprobadas + (s.rechazadas ?? 0)) : null,
@@ -514,18 +510,16 @@ async function calcularTablero(vista: Vista, desdeQ: string, hastaQ: string, hoy
     const [todas, dePrueba] = await Promise.all([contarVisitas(idsConsulta, t), prueba.length ? contarVisitas(prueba, t) : 0]);
     return todas - dePrueba;
   };
-  const [visitasAct, visitasPrev, solicitudesTodas, planAct, planPrev, conteos, nombresProducto] = await Promise.all([
+  const [visitasAct, visitasPrev, solicitudesTodas, conteos, nombresProducto] = await Promise.all([
     vacio ? [] : visitasEnRango(idsConsulta, actual),
     vacio ? [] : visitasEnRango(idsConsulta, previo),
     vacio ? [] : visitasEnRango(ids, rangoSolicitudes, true),
-    vacio ? [] : planeadosEnRango(actual.desde, ultimoDia(actual), idsSet),
-    vacio ? [] : planeadosEnRango(previo.desde, ultimoDia(previo), idsSet),
     Promise.all(tramosACont.map((t) => (vacio ? 0 : contar(t)))),
     productosPorId(vendedores.map((v) => v.productoId)),
   ]);
   const solo = <T extends { vendedorId: string }>(l: T[]) => l.filter((v) => idsSet.has(v.vendedorId));
-  const propiosPorDia = new Map(vendedores.map((v) => [v.id, configGuardada(v.rutaConfig)?.propiosPorDia ?? 0]));
-  const metaP = (plan: PlaneadoMetrica[]) => metaPropiosDe(plan, propiosPorDia);
+  const metasAct = metasEnRango(vendedores, actual.desde, ultimoDia(actual));
+  const metasPrev = metasEnRango(vendedores, previo.desde, ultimoDia(previo));
   const act = solo(visitasAct);
   const solicitudes = solo(solicitudesTodas);
 
@@ -552,17 +546,16 @@ async function calcularTablero(vista: Vista, desdeQ: string, hastaQ: string, hoy
 
   // Por producto (el producto actual de cada vendedor).
   const productoDe = new Map(vendedores.map((v) => [v.id, v.productoId]));
-  const productosConDatos = [...new Set([...act, ...planAct].map((x) => productoDe.get(x.vendedorId) ?? ''))].filter(Boolean);
+  const productosConDatos = [...new Set([...act.map((x) => x.vendedorId), ...metasAct.keys()].map((id) => productoDe.get(id) ?? ''))].filter(Boolean);
   const porProducto = productosConDatos.map((pid) => {
     const de = <T extends { vendedorId: string }>(l: T[]) => l.filter((x) => productoDe.get(x.vendedorId) === pid);
-    return { productoId: pid, producto: nombresProducto.get(pid) ?? '—', ...bloque(de(act), de(solAct), de(planAct), ctx, metaP(de(planAct))) };
+    return { productoId: pid, producto: nombresProducto.get(pid) ?? '—', ...bloque(de(act), de(solAct), sumarMetas(metasAct, vendedores.filter((v) => v.productoId === pid).map((v) => v.id)), ctx) };
   }).sort((a, b) => (b.solicitudes ?? 0) - (a.solicitudes ?? 0) || b.negociosVisitados - a.negociosVisitados);
 
   // Por vendedor: el equipo activo, más quien ya no está activo pero
   // trabajó en el periodo (su historia sigue contando).
   const visitasPorVendedor = agrupar(act, (v) => v.vendedorId);
   const solPorVendedor = agrupar(solAct, (v) => v.vendedorId);
-  const planPorVendedor = agrupar(planAct, (p) => p.vendedorId);
   const porVendedor = vendedores
     .filter((v) => v.estado !== 'Baja' || visitasPorVendedor.has(v.id))
     .map((v) => {
@@ -572,7 +565,7 @@ async function calcularTablero(vista: Vista, desdeQ: string, hastaQ: string, hoy
         producto: nombresProducto.get(v.productoId) ?? '—', activo: v.estado !== 'Baja',
         sinUsuarioHubspot: ctx.hubspotOk && !ownerDe.has(v.id),
         ultimaVisita: propias.length ? new Date(Math.max(...propias.map((x) => x.createdAt))).toISOString() : null,
-        ...bloque(propias, solPorVendedor.get(v.id) ?? [], planPorVendedor.get(v.id) ?? [], ctx, metaP(planPorVendedor.get(v.id) ?? [])),
+        ...bloque(propias, solPorVendedor.get(v.id) ?? [], sumarMetas(metasAct, [v.id]), ctx),
       };
     })
     .sort((a, b) => (b.solicitudes ?? b.marcadas) - (a.solicitudes ?? a.marcadas) || b.negociosVisitados - a.negociosVisitados || a.nombre.localeCompare(b.nombre));
@@ -583,8 +576,8 @@ async function calcularTablero(vista: Vista, desdeQ: string, hastaQ: string, hoy
     vista, hoy, enCurso, tendenciaPor,
     periodo: describir(actual),
     anterior: describir(previo),
-    actual: bloque(act, solAct, planAct, ctx, metaP(planAct)),
-    previo: bloque(solo(visitasPrev), enRango(solicitudes, previo), planPrev, ctx, metaP(planPrev)),
+    actual: bloque(act, solAct, sumarMetas(metasAct, ids), ctx),
+    previo: bloque(solo(visitasPrev), enRango(solicitudes, previo), sumarMetas(metasPrev, ids), ctx),
     hubspot,
     porProducto,
     porVendedor,

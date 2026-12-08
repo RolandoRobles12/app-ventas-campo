@@ -18,7 +18,7 @@ import https from 'node:https';
 import { haversineMetros } from '../firestore-helpers.js';
 import { negocioIdDe } from '../negocios.js';
 
-const DENUE_BASE = 'https://www.inegi.org.mx/app/api/denue/v1/consulta';
+export const DENUE_BASE = 'https://www.inegi.org.mx/app/api/denue/v1/consulta';
 
 // DENUE's "Buscar" endpoint matches free text against business name / activity
 // description, so we translate our internal giro labels into search keywords.
@@ -89,7 +89,7 @@ export function isDenueConfigured(): boolean {
 // que el problema es cómo undici interpreta la respuesta del DENUE (INEGI no
 // siempre es estrictamente conforme al estándar HTTP), no un bug genérico de
 // Node. https, el módulo nativo más antiguo, es más tolerante.
-function httpsGetText(url: string, timeoutMs: number): Promise<{ status: number; body: string }> {
+export function httpsGetText(url: string, timeoutMs: number): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { timeout: timeoutMs }, (res) => {
       const chunks: Buffer[] = [];
@@ -198,7 +198,7 @@ function containsWord(texto: string, palabras: string[]): boolean {
   return palabras.some((p) => new RegExp(`\\b${escapeRegExp(normalize(p))}\\b`).test(texto));
 }
 
-function esCadenaOFranquicia(nombre: string, direccion: string): boolean {
+export function esCadenaOFranquicia(nombre: string, direccion: string): boolean {
   const texto = normalize(`${nombre} ${direccion}`);
   if (containsWord(texto, CADENAS_Y_FRANQUICIAS)) return true;
   if (containsWord(texto, INDICADORES_EMPRESA_GRANDE)) return true;
@@ -206,7 +206,7 @@ function esCadenaOFranquicia(nombre: string, direccion: string): boolean {
   return false;
 }
 
-function esGiroExcluido(nombre: string, direccion: string, claseActividad: string): boolean {
+export function esGiroExcluido(nombre: string, direccion: string, claseActividad: string): boolean {
   const texto = normalize(`${nombre} ${direccion} ${claseActividad}`);
   return containsWord(texto, GIROS_EXCLUIDOS);
 }
@@ -214,7 +214,7 @@ function esGiroExcluido(nombre: string, direccion: string, claseActividad: strin
 // El giro "Restaurantes y alimentos" sí busca comida a propósito; para
 // cualquier otro giro, un match de comida suele ser ruido del texto libre
 // del DENUE (ej. la cafetería de un hospital que ya excluimos por otro lado).
-function esComidaNoDeseada(nombre: string, claseActividad: string, giro: string): boolean {
+export function esComidaNoDeseada(nombre: string, claseActividad: string, giro: string): boolean {
   if (giro === 'Restaurantes y alimentos') return false;
   const texto = normalize(`${nombre} ${claseActividad}`);
   return containsWord(texto, PALABRAS_COMIDA);
