@@ -2,11 +2,11 @@ import { Router } from 'express';
 import { db, Timestamp } from '../db.js';
 import { chunkArray, parseCsvParam } from '../firestore-helpers.js';
 import { diasEntre, esFechaIso, hoyMx, sumarDias } from '../fechas.js';
-import { centroYRadioDePoligonos, consultarDenue, isDenueConfigured, type UbicacionGps } from '../integrations/denue.js';
+import { centroYRadioDePoligonos, consultarDenueDetallado, isDenueConfigured, type UbicacionGps } from '../integrations/denue.js';
 import { geocodificar, isGoogleMapsConfigured } from '../integrations/googleMaps.js';
 import {
-  configGuardada, deRutaPorDia, etiquetaZonas, fechasDeTrabajo, normalizarConfig, ordenarRuta, repartirPorDias, siguienteDiaDeTrabajo,
-  type AreaRuta, type RutaConfig,
+  configGuardada, deRutaPorDia, etiquetaZonas, fechasDeTrabajo, normalizarConfig, ordenarRuta, repartirAtrasadas, repartirPorDias,
+  siguienteDiaDeTrabajo, topeAtrasadasPorDia, DIAS_POR_DEFECTO, type AreaRuta, type RutaConfig,
 } from '../rutas/planificador.js';
 import { dentroDeAlguna, poligonosDeVendedor } from '../zonasRestringidas.js';
 import type { VendedorDoc } from './vendedores.js';
@@ -23,6 +23,10 @@ import { negocioIdDe } from '../negocios.js';
 //                            configuración para poder renovarla después.
 //   - POST /:id/renovar   → genera y publica el siguiente periodo con la
 //                            configuración guardada, sin pasar por la vista previa.
+//   - POST /:id/candidatos → más negocios de sus zonas, fuera de los que ya
+//                            trae la vista previa: para rellenar días cortos.
+//   - POST /:id/redistribuir → reparte sus visitas atrasadas en sus próximos
+//                            días de trabajo.
 //   - GET  /estado        → hasta cuándo tiene ruta cada vendedor.
 export const rutasRouter = Router();
 
@@ -70,7 +74,10 @@ async function leerVendedor(id: string): Promise<VendedorDoc & { id: string }> {
 // al mismo negocio) y lo que se visitó en los últimos 90 días. Si la ruta
 // nueva va a reemplazar los pendientes del propio vendedor, esos sí pueden
 // volver a salir (si no, se perderían: ni en la ruta vieja ni en la nueva).
-async function exclusiones(productoId: string, vendedorId: string, reemplazar: boolean): Promise<Set<string>> {
+// Por qué se excluye un negocio (para explicarle al admin lo que falta).
+type MotivoExclusion = 'otroPromotor' | 'yaEnSuRuta' | 'visitadoReciente' | 'quitadoEnVistaPrevia';
+
+async function exclusiones(productoId: string, vendedorId: string, reemplazar: boolean): Promise<Map<string, MotivoExclusion>> {
   // Solo vendedores activos: lo pendiente de alguien que ya no está activo
   // no debe bloquear esos negocios para el resto.
   // Ni los de prueba: lo suyo no debe apartarle negocios a nadie real.
@@ -80,12 +87,17 @@ async function exclusiones(productoId: string, vendedorId: string, reemplazar: b
   const limiteVisitado = Date.now() - DIAS_SIN_REPETIR_VISITADO * 86_400_000;
   const snaps = await Promise.all(chunkArray(ids).map((c) => db.collection('prospectos')
     .where('vendedorId', 'in', c).select('vendedorId', 'negocioId', 'nombre', 'direccion', 'estado', 'createdAt', 'visitadoEn').get()));
-  const out = new Set<string>();
+  const out = new Map<string, MotivoExclusion>();
   for (const d of snaps.flatMap((s) => s.docs)) {
     const p = d.data() as ProspectoExclusion;
-    if (reemplazar && p.estado === POR_VISITAR && d.get('vendedorId') === vendedorId) continue;
+    const propio = d.get('vendedorId') === vendedorId;
+    if (reemplazar && p.estado === POR_VISITAR && propio) continue;
     const cuando = (p.visitadoEn ?? p.createdAt)?.toMillis() ?? 0;
-    if (p.estado === POR_VISITAR || cuando >= limiteVisitado) out.add(claveProspecto(p));
+    const clave = claveProspecto(p);
+    // Lo pendiente de otro manda sobre el resto: es lo que el admin puede
+    // resolver (moviendo la zona), no esperar.
+    if (p.estado === POR_VISITAR) out.set(clave, propio ? (out.get(clave) === 'otroPromotor' ? 'otroPromotor' : 'yaEnSuRuta') : 'otroPromotor');
+    else if (cuando >= limiteVisitado && !out.has(clave)) out.set(clave, 'visitadoReciente');
   }
   return out;
 }
@@ -129,32 +141,55 @@ export function intercalar<T extends { negocioId: string }>(listas: T[][], canti
   return out;
 }
 
-async function generar(vendedor: VendedorDoc & { id: string }, config: RutaConfig, inicio: string, reemplazar: boolean) {
+export interface Descartes {
+  otroPromotor: number;
+  yaEnSuRuta: number;
+  visitadoReciente: number;
+  quitadoEnVistaPrevia: number;
+  zonaProhibida: number;
+}
+
+// Busca en el DENUE, en cada zona, hasta `cantidad` negocios que sí se le
+// pueden proponer, y cuenta los que se descartaron y por qué.
+async function buscar(vendedor: VendedorDoc & { id: string }, config: RutaConfig, cantidad: number, reemplazar: boolean, excluirExtra: string[] = []) {
   if (!isDenueConfigured()) {
     throw new ErrorRuta(501, 'DENUE_NOT_CONFIGURED', 'El DENUE no está configurado en el servidor (falta DENUE_TOKEN).');
   }
-  const fechas = fechasDeTrabajo(inicio, config.semanas, config.dias);
-  if (!fechas.length) throw new ErrorRuta(400, 'SIN_DIAS', 'No hay días de trabajo en ese periodo.');
-  const porDia = deRutaPorDia(config);
-  const necesarios = fechas.length * porDia;
-
   const [ubicaciones, excluir, fuera] = await Promise.all([
     Promise.all(config.zonas.map(resolverUbicacion)),
     exclusiones(vendedor.productoId, vendedor.id, reemplazar),
     poligonosDeVendedor(vendedor.id),
   ]);
+  for (const id of excluirExtra) if (!excluir.has(id)) excluir.set(id, 'quitadoEnVistaPrevia');
 
   let porZona;
   try {
     // Una consulta por zona: cada una respeta el tope de 5 km del DENUE.
-    porZona = await Promise.all(config.zonas.map((z, i) => consultarDenue({
-      giros: config.giros, cantidad: necesarios, ubicacion: ubicaciones[i],
-      poligonos: z.poligono ? [z.poligono] : undefined, excluir: [...excluir], fuera,
+    porZona = await Promise.all(config.zonas.map((z, i) => consultarDenueDetallado({
+      giros: config.giros, cantidad, ubicacion: ubicaciones[i],
+      poligonos: z.poligono ? [z.poligono] : undefined, excluir: [...excluir.keys()], fuera,
     })));
   } catch (err: any) {
     throw new ErrorRuta(502, 'DENUE_REQUEST_FAILED', err?.message || 'Error consultando el DENUE');
   }
-  const resultados = intercalar(porZona, necesarios);
+  const resultados = intercalar(porZona.map((z) => z.items), cantidad);
+
+  // Un mismo negocio puede salir en dos zonas vecinas: se cuenta una vez.
+  const descartes: Descartes = { otroPromotor: 0, yaEnSuRuta: 0, visitadoReciente: 0, quitadoEnVistaPrevia: 0, zonaProhibida: 0 };
+  for (const id of new Set(porZona.flatMap((z) => z.excluidos))) {
+    const motivo = excluir.get(id);
+    if (motivo) descartes[motivo]++;
+  }
+  descartes.zonaProhibida = new Set(porZona.flatMap((z) => z.enProhibidas)).size;
+  return { resultados, ubicaciones, descartes, excluidos: excluir.size, fuera: fuera.length };
+}
+
+async function generar(vendedor: VendedorDoc & { id: string }, config: RutaConfig, inicio: string, reemplazar: boolean, excluirExtra: string[] = []) {
+  const fechas = fechasDeTrabajo(inicio, config.semanas, config.dias);
+  if (!fechas.length) throw new ErrorRuta(400, 'SIN_DIAS', 'No hay días de trabajo en ese periodo.');
+  const porDia = deRutaPorDia(config);
+  const necesarios = fechas.length * porDia;
+  const { resultados, ubicaciones, descartes, excluidos, fuera } = await buscar(vendedor, config, necesarios, reemplazar, excluirExtra);
 
   // El recorrido arranca en la primera zona (normalmente, la del kiosco).
   const centro = { lat: ubicaciones[0].lat, lng: ubicaciones[0].lng };
@@ -163,14 +198,16 @@ async function generar(vendedor: VendedorDoc & { id: string }, config: RutaConfi
     lat: r.lat ?? null, lng: r.lng ?? null, distanciaKm: r.distanciaKm ?? null,
     fechaPlan: r.fechaPlan, orden: r.orden,
   }));
-  console.log(`Ruta generada para ${vendedor.id}: ${items.length}/${necesarios} negocios en ${config.zonas.length} zona(s), ${fechas.length} días desde ${inicio}, ${excluir.size} excluidos, ${fuera.length} zonas restringidas`);
+  console.log(`Ruta generada para ${vendedor.id}: ${items.length}/${necesarios} negocios en ${config.zonas.length} zona(s), ${fechas.length} días desde ${inicio}, ${excluidos} excluidos, ${fuera} zonas restringidas`);
   return {
-    items, fechas, necesarios, encontrados: resultados.length, centro,
+    items, fechas, necesarios, encontrados: resultados.length, centro, descartes,
     // Centro ya resuelto de cada zona: al publicar se guarda para que
     // renovar no vuelva a geocodificar.
     centros: ubicaciones.map((u) => ({ lat: u.lat, lng: u.lng })),
   };
 }
+
+const idsValidos = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x).slice(0, 2000) : []);
 
 function itemValido(i: unknown): i is ItemRuta {
   const x = i as ItemRuta;
@@ -319,7 +356,7 @@ rutasRouter.post('/:vendedorId/generar', async (req, res) => {
     const inicio = req.body?.inicio;
     if (!esFechaIso(inicio)) return res.status(400).json({ error: 'FECHA_INVALIDA', message: 'Elige la fecha de inicio.' });
     const vendedor = await leerVendedor(req.params.vendedorId);
-    res.json(await generar(vendedor, config, inicio, req.body?.reemplazarPendientes === true));
+    res.json(await generar(vendedor, config, inicio, req.body?.reemplazarPendientes === true, idsValidos(req.body?.excluir)));
   } catch (err) {
     return responderError(res, err);
   }
@@ -359,6 +396,80 @@ rutasRouter.post('/:vendedorId/renovar', async (req, res) => {
     }
     const publicado = await publicar(vendedor.id, config, generada.items, false, generada.centros);
     res.json({ ...publicado, necesarios: generada.necesarios, encontrados: generada.encontrados });
+  } catch (err) {
+    return responderError(res, err);
+  }
+});
+
+// Más negocios de sus zonas para rellenar los días que quedaron cortos en la
+// vista previa: `excluir` trae lo que ya está en ella y lo que el admin quitó.
+// Se piden de más para que el cliente elija los que quedan cerca de cada día.
+rutasRouter.post('/:vendedorId/candidatos', async (req, res) => {
+  try {
+    const config = normalizarConfig(req.body?.config);
+    if (typeof config === 'string') return res.status(400).json({ error: 'CONFIG_INVALIDA', message: config });
+    const cantidad = Math.max(1, Math.min(600, Math.round(Number(req.body?.cantidad) || 0)));
+    const vendedor = await leerVendedor(req.params.vendedorId);
+    const { resultados, descartes } = await buscar(vendedor, config, cantidad, req.body?.reemplazarPendientes === true, idsValidos(req.body?.excluir));
+    res.json({
+      descartes,
+      items: resultados.map((r) => ({
+        negocioId: r.negocioId, denueId: r.denueId, nombre: r.nombre, direccion: r.direccion, giro: r.giro, telefono: r.telefono ?? null,
+        lat: r.lat ?? null, lng: r.lng ?? null, distanciaKm: r.distanciaKm ?? null,
+      })),
+    });
+  } catch (err) {
+    return responderError(res, err);
+  }
+});
+
+// Las visitas atrasadas (día planeado ya pasado) se le acumulaban en "hoy"
+// sin tope. Esto las reparte a partir de mañana en sus días de trabajo, cada
+// una junto a las paradas que le quedan más cerca y sin pasar de la mitad de
+// su meta diaria extra por día.
+rutasRouter.post('/:vendedorId/redistribuir', async (req, res) => {
+  try {
+    const vendedor = await leerVendedor(req.params.vendedorId);
+    if (vendedor.estado === 'Baja') return res.status(400).json({ error: 'VENDEDOR_BAJA', message: 'Ese vendedor está dado de baja.' });
+    const config = configGuardada(vendedor.rutaConfig);
+    const dias = config?.dias ?? DIAS_POR_DEFECTO;
+    const tope = topeAtrasadasPorDia(config ? deRutaPorDia(config) : 10);
+    const hoy = hoyMx();
+
+    const snap = await db.collection('prospectos').where('vendedorId', '==', vendedor.id).where('estado', '==', POR_VISITAR)
+      .select('lat', 'lng', 'fechaPlan', 'orden').get();
+    type Doc = { ref: FirebaseFirestore.DocumentReference; lat: number | null; lng: number | null; fechaPlan: string | null; orden: number };
+    const docs: Doc[] = snap.docs.map((d) => ({
+      ref: d.ref, lat: d.get('lat') ?? null, lng: d.get('lng') ?? null, fechaPlan: d.get('fechaPlan') ?? null, orden: Number(d.get('orden')) || 0,
+    }));
+    const atrasadas = docs.filter((d) => d.fechaPlan && d.fechaPlan < hoy)
+      .sort((a, b) => a.fechaPlan!.localeCompare(b.fechaPlan!) || a.orden - b.orden);
+    if (!atrasadas.length) return res.json({ movidas: 0, dias: 0, desde: null, hasta: null });
+
+    // Los días de trabajo que hacen falta, a partir de mañana.
+    const necesarios = Math.ceil(atrasadas.length / tope);
+    const fechas: string[] = [];
+    for (let f = siguienteDiaDeTrabajo(sumarDias(hoy, 1), dias); fechas.length < necesarios; f = siguienteDiaDeTrabajo(sumarDias(f, 1), dias)) fechas.push(f);
+    const topeParejo = Math.ceil(atrasadas.length / fechas.length);
+
+    const existentes = new Map<string, Doc[]>();
+    for (const d of docs) {
+      if (d.fechaPlan && fechas.includes(d.fechaPlan)) existentes.set(d.fechaPlan, [...(existentes.get(d.fechaPlan) ?? []), d]);
+    }
+    existentes.forEach((l) => l.sort((a, b) => a.orden - b.orden));
+    const nuevosDias = repartirAtrasadas(atrasadas, fechas, existentes, topeParejo);
+
+    const cambios: { ref: FirebaseFirestore.DocumentReference; fechaPlan: string; orden: number }[] = [];
+    for (const [fecha, lista] of nuevosDias) {
+      lista.forEach((d, i) => { if (d.fechaPlan !== fecha || d.orden !== i + 1) cambios.push({ ref: d.ref, fechaPlan: fecha, orden: i + 1 }); });
+    }
+    for (const lote of chunkArray(cambios, ESCRITURAS_POR_LOTE)) {
+      const batch = db.batch();
+      lote.forEach((c) => batch.update(c.ref, { fechaPlan: c.fechaPlan, orden: c.orden }));
+      await batch.commit();
+    }
+    const usados = [...nuevosDias.keys()].sort();
+    res.json({ movidas: atrasadas.length, dias: usados.length, desde: usados[0], hasta: usados[usados.length - 1] });
   } catch (err) {
     return responderError(res, err);
   }

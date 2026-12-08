@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useSession } from '../../session';
 import { useUbicacion } from '../../ubicacion';
 import { rutaEnCache, useCambiosDeRuta } from '../../offline';
-import { agruparRuta, siguienteParada, textoDistancia } from '../../ruta';
+import { agruparRuta, leerOrdenRuta, siguienteParada, textoDistancia } from '../../ruta';
 import { etiquetaDia } from '../../fechas';
 import { resultadoUI } from '../../resultados';
 import { IconCheck, IconInfo, IconReloj, IconSiguiente } from '../../icons';
@@ -30,7 +30,7 @@ interface Estado {
 }
 
 // Después de guardar, el siguiente paso natural es ir a la próxima parada:
-// se ofrece directo (la más cercana de lo que queda hoy) para no tener que
+// se ofrece directo (la siguiente de lo que queda hoy) para no tener que
 // regresar a la lista y buscarla.
 export function VisitaExito() {
   const navigate = useNavigate();
@@ -44,7 +44,7 @@ export function VisitaExito() {
 
   const siguiente = useMemo(() => {
     if (!vendedor || s.practica) return null;
-    return siguienteParada(agruparRuta(rutaEnCache(vendedor.id) ?? [], posicion)) ?? null;
+    return siguienteParada(agruparRuta(rutaEnCache(vendedor.id) ?? [], posicion, leerOrdenRuta())) ?? null;
     // `cambios` recalcula cuando la marca local de esta visita ya se guardó.
   }, [vendedor, posicion, cambios]); // eslint-disable-line react-hooks/exhaustive-deps
 

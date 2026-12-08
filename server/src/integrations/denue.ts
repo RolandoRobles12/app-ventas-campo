@@ -276,7 +276,7 @@ export function centroYRadioDePoligonos(poligonos: PuntoGeo[][]): UbicacionGps {
   return { lat, lng, radioMetros };
 }
 
-export async function consultarDenue(opts: {
+export interface ConsultaDenue {
   giros: string[];
   cantidad: number;
   ubicacion: UbicacionGps;
@@ -289,7 +289,16 @@ export async function consultarDenue(opts: {
   // Zonas donde el vendedor no puede ir: lo que cae dentro se descarta antes
   // del recorte, para que la ruta igual traiga la cantidad pedida.
   fuera?: PuntoGeo[][];
-}): Promise<DenueProspecto[]> {
+}
+
+export async function consultarDenue(opts: ConsultaDenue): Promise<DenueProspecto[]> {
+  return (await consultarDenueDetallado(opts)).items;
+}
+
+// Igual que consultarDenue, pero también dice qué negocios del DENUE se
+// descartaron por `excluir` y por caer en una zona prohibida (negocioId):
+// el planeador los cuenta para explicarle al admin por qué faltan negocios.
+export async function consultarDenueDetallado(opts: ConsultaDenue): Promise<{ items: DenueProspecto[]; excluidos: string[]; enProhibidas: string[] }> {
   const token = process.env.DENUE_TOKEN;
   if (!token) {
     throw new Error('DENUE_NOT_CONFIGURED');
@@ -385,10 +394,13 @@ export async function consultarDenue(opts: {
     : dentroDeZona;
 
   const prohibidas = (opts.fuera || []).filter((p) => p.length >= 3);
-  const permitidos = prohibidas.length
-    ? sinRepetidos.filter((p) => p.lat == null || p.lng == null || !puntoEnAlgunPoligono({ lat: p.lat, lng: p.lng }, prohibidas))
-    : sinRepetidos;
+  const enProhibida = (p: DenueProspecto) => p.lat != null && p.lng != null && puntoEnAlgunPoligono({ lat: p.lat, lng: p.lng }, prohibidas);
+  const permitidos = prohibidas.length ? sinRepetidos.filter((p) => !enProhibida(p)) : sinRepetidos;
 
   permitidos.sort((a, b) => (a.distanciaKm ?? Infinity) - (b.distanciaKm ?? Infinity));
-  return permitidos.slice(0, cantidad);
+  return {
+    items: permitidos.slice(0, cantidad),
+    excluidos: dentroDeZona.filter((p) => excluidos.has(p.negocioId)).map((p) => p.negocioId),
+    enProhibidas: prohibidas.length ? sinRepetidos.filter(enProhibida).map((p) => p.negocioId) : [],
+  };
 }

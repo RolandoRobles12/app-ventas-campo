@@ -4,7 +4,7 @@ import { loadGoogleMaps } from '@aviva/ui';
 import { useSession } from '../session';
 import { useUbicacion } from '../ubicacion';
 import { prospectosConCache, rutaEnCache, useCambiosDeRuta } from '../offline';
-import { agruparRuta, textoDistancia, type Parada } from '../ruta';
+import { agruparRuta, leerOrdenRuta, numeroParada, textoDistancia, type Parada } from '../ruta';
 import { IconNavegar, IconPin, IconX } from '../icons';
 import { evaluarZona, useZonasRestringidas } from '../zonas';
 import { AvisoZona } from '../components/AvisoZona';
@@ -39,7 +39,9 @@ export function Mapa() {
     if (vendedor) prospectosConCache(vendedor.id).then(setLista).catch(() => {});
   }, [vendedor, cambios]);
 
-  const ruta = useMemo(() => agruparRuta(lista, posicion), [lista, posicion]);
+  // El mismo orden (y los mismos números) que eligió en "Mi ruta".
+  const orden = leerOrdenRuta();
+  const ruta = useMemo(() => agruparRuta(lista, posicion, orden), [lista, posicion, orden]);
   const paradas = useMemo(() => {
     const hoy = [...ruta.citasHoy, ...ruta.hoy, ...ruta.sinFecha];
     return filtro === 'hoy' ? hoy : [...hoy, ...ruta.proximos.flatMap((d) => d.paradas)];
@@ -67,11 +69,12 @@ export function Mapa() {
     const futuros = new Set(ruta.proximos.flatMap((d) => d.paradas.map((p) => p.id)));
     marcadores.current = paradas.filter((p) => p.lat != null && p.lng != null).map((p, i) => {
       const futuro = futuros.has(p.id);
+      const numero = futuro ? undefined : numeroParada(p, orden, i + 1);
       const marcador = new google.maps.Marker({
         map: m,
         position: { lat: p.lat!, lng: p.lng! },
         zIndex: futuro ? 1 : 100 - i,
-        label: futuro ? undefined : { text: String(i + 1), color: '#fff', fontWeight: '800', fontSize: '13px' },
+        label: numero == null ? undefined : { text: String(numero), color: '#fff', fontWeight: '800', fontSize: '13px' },
         icon: {
           path: google.maps.SymbolPath.CIRCLE, scale: futuro ? 7 : 14,
           fillColor: futuro ? '#9aa39c' : p.atrasada ? '#c0392b' : '#e07a26', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2,
@@ -87,7 +90,7 @@ export function Mapa() {
       m.fitBounds(bounds, 60);
       encuadrado.current = true;
     }
-  }, [paradas, ruta, listo, posicion]);
+  }, [paradas, ruta, listo, posicion, orden]);
 
   useEffect(() => {
     const m = mapa.current;

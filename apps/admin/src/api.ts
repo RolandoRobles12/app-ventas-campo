@@ -64,9 +64,13 @@ export interface ItemRuta {
   lat?: number | null; lng?: number | null; distanciaKm?: number | null;
   fechaPlan: string; orden: number; manual?: boolean;
 }
+// Negocios del DENUE que no se propusieron, por motivo.
+export interface DescartesRuta {
+  otroPromotor: number; yaEnSuRuta: number; visitadoReciente: number; quitadoEnVistaPrevia: number; zonaProhibida: number;
+}
 export interface RutaGenerada {
   items: ItemRuta[]; fechas: string[]; necesarios: number; encontrados: number;
-  centro: ZonaPunto; centros: ZonaPunto[];
+  centro: ZonaPunto; centros: ZonaPunto[]; descartes: DescartesRuta;
 }
 
 export interface ReporteSync {
@@ -335,8 +339,12 @@ export const api = {
   rutasStatus: () => req<{ denue: boolean; googleMaps: boolean }>('/rutas/status'),
   rutasEstado: (f: { productoIds?: string[]; vendedorIds?: string[] } = {}) =>
     req<{ hoy: string; items: EstadoRuta[] }>(`/rutas/estado${qs(f)}`),
-  generarRuta: (vendedorId: string, data: { config: RutaConfig; inicio: string; reemplazarPendientes: boolean }) =>
-    req<RutaGenerada>(`/rutas/${vendedorId}/generar`, post(data)),
+  generarRuta: (vendedorId: string, data: { config: RutaConfig; inicio: string; reemplazarPendientes: boolean; excluir?: string[] }, signal?: AbortSignal) =>
+    req<RutaGenerada>(`/rutas/${vendedorId}/generar`, { ...post(data), signal }),
+  candidatosRuta: (vendedorId: string, data: { config: RutaConfig; reemplazarPendientes: boolean; excluir: string[]; cantidad: number }) =>
+    req<{ items: Omit<ItemRuta, 'fechaPlan' | 'orden'>[]; descartes: DescartesRuta }>(`/rutas/${vendedorId}/candidatos`, post(data)),
+  redistribuirAtrasadas: (vendedorId: string) =>
+    req<{ movidas: number; dias: number; desde: string | null; hasta: string | null }>(`/rutas/${vendedorId}/redistribuir`, post()),
   publicarRuta: (vendedorId: string, data: { config: RutaConfig; inicio: string; items: ItemRuta[]; reemplazarPendientes: boolean; centros?: ZonaPunto[] }) =>
     req<{ creados: number; eliminados: number; desde: string | null; hasta: string | null }>(`/rutas/${vendedorId}/publicar`, post(data)),
   renovarRuta: (vendedorId: string) =>

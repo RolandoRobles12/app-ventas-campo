@@ -1,15 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { api, type EstadoRuta } from '../api';
+import { api, type EstadoRuta, type Vendedor } from '../api';
 import { useFilters } from '../filters';
 import { useToast } from '../toast';
 import { FilterBar, PageHeader } from '../components/FilterBar';
-import { Aviso, Avatar, Card, boton } from '../components/ui';
+import { Aviso, Avatar, Card, Modal, boton } from '../components/ui';
 import { prodBadgeStyle } from '../badges';
-import { etiquetaDia } from '../lib/dateRanges';
+import { etiquetaDia, siguienteDiaDeTrabajo, sumarDias, toISODate } from '../lib/dateRanges';
 import { etiquetaZonas } from '../lib/zonas';
 
 type Filtro = 'todos' | 'sin_ruta' | 'por_vencer' | 'con_ruta';
+
+const DURACION = ['', '1 semana', '2 semanas', '3 semanas', '1 mes'];
+// Negocios que su ruta trae por día (el resto de la meta los encuentra él).
+const deRutaPorDia = (v: Vendedor) => (v.rutaConfig ? v.rutaConfig.visitasPorDia - (v.rutaConfig.propiosPorDia || 0) : 10);
+// Lo mismo que usa el servidor al repartir atrasadas: la mitad de su meta diaria.
+const topeAtrasadas = (v: Vendedor) => Math.max(1, Math.ceil(deRutaPorDia(v) / 2));
+
+// Desde qué día agrega "Renovar": el día de trabajo siguiente a lo que ya
+// tiene planeado (u hoy, si ya no le queda nada). Igual que el servidor.
+function inicioRenovacion(v: Vendedor, e: EstadoRuta | undefined): string {
+  const hoy = toISODate(new Date());
+  const desde = e?.hasta && e.hasta >= hoy ? sumarDias(e.hasta, 1) : hoy;
+  return siguienteDiaDeTrabajo(desde, v.rutaConfig?.dias ?? [1, 2, 3, 4, 5, 6]);
+}
 
 // Situación de la ruta de cada vendedor, en palabras.
 function situacion(e: EstadoRuta | undefined): { filtro: Exclude<Filtro, 'todos'>; texto: string; color: string; fondo: string } {
@@ -34,6 +48,10 @@ export function Rutas() {
   const [busqueda, setBusqueda] = useState('');
   const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
   const [renovando, setRenovando] = useState<{ hechos: number; total: number } | null>(null);
+  const [confirmarRenovar, setConfirmarRenovar] = useState<string[] | null>(null);
+  const [erroresRenovar, setErroresRenovar] = useState<string[]>([]);
+  const [repartir, setRepartir] = useState<Vendedor | null>(null);
+  const [repartiendo, setRepartiendo] = useState(false);
 
   const cargar = () => {
     api.rutasEstado()
@@ -61,6 +79,8 @@ export function Rutas() {
   const renovables = [...seleccion].filter((id) => vendedores.find((v) => v.id === id)?.rutaConfig);
 
   const renovar = async (ids: string[]) => {
+    setConfirmarRenovar(null);
+    setErroresRenovar([]);
     setRenovando({ hechos: 0, total: ids.length });
     const errores: string[] = [];
     let creados = 0;
@@ -77,8 +97,26 @@ export function Rutas() {
     setRenovando(null);
     setSeleccion(new Set());
     cargar();
-    if (errores.length) showToast(`${ids.length - errores.length} rutas renovadas; ${errores.length} con problema — ${errores[0]}`, 'error');
+    setErroresRenovar(errores);
+    if (errores.length) showToast(`${ids.length - errores.length} rutas renovadas; ${errores.length} con problema (detalle arriba de la tabla)`, 'error');
     else showToast(`${ids.length === 1 ? 'Ruta renovada' : `${ids.length} rutas renovadas`} · ${creados} negocios nuevos`);
+  };
+
+  const repartirAtrasadas = async () => {
+    if (!repartir) return;
+    setRepartiendo(true);
+    try {
+      const r = await api.redistribuirAtrasadas(repartir.id);
+      showToast(r.movidas
+        ? `${r.movidas} visitas atrasadas de ${repartir.nombre} repartidas${r.desde ? ` del ${etiquetaDia(r.desde, false)} al ${etiquetaDia(r.hasta!, false)}` : ''}`
+        : `${repartir.nombre} ya no tiene visitas atrasadas`);
+      setRepartir(null);
+      cargar();
+    } catch (err: any) {
+      showToast(err.message || 'No se pudieron repartir las visitas atrasadas', 'error');
+    } finally {
+      setRepartiendo(false);
+    }
   };
 
   const toggle = (id: string) => setSeleccion((s) => {
@@ -140,10 +178,19 @@ export function Rutas() {
           <button
             style={{ ...boton.primario, background: '#fff', color: '#0f5132', opacity: renovando || !renovables.length ? 0.6 : 1 }}
             disabled={!!renovando || !renovables.length}
-            onClick={() => renovar(renovables)}
+            onClick={() => setConfirmarRenovar(renovables)}
           >
             {renovando ? `Renovando ${renovando.hechos}/${renovando.total}…` : `Renovar ${renovables.length} ${renovables.length === 1 ? 'ruta' : 'rutas'}`}
           </button>
+        </div>
+      )}
+
+      {erroresRenovar.length > 0 && (
+        <div style={{ marginBottom: 12 }}>
+          <Aviso tono="error" accion={<button style={boton.suave} onClick={() => setErroresRenovar([])}>Cerrar</button>}>
+            <b>{erroresRenovar.length === 1 ? 'Una ruta no se pudo renovar:' : `${erroresRenovar.length} rutas no se pudieron renovar:`}</b>
+            <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{erroresRenovar.map((e) => <li key={e}>{e}</li>)}</ul>
+          </Aviso>
         </div>
       )}
 
@@ -184,12 +231,20 @@ export function Rutas() {
               <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{e?.hoy ?? 0}</div>
               <div style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
                 <b>{e?.pendientes ?? 0}</b>
-                {e?.atrasadas ? <div style={{ fontSize: 11.5, color: '#a8322a' }}>{e.atrasadas} atrasadas</div> : null}
+                {e?.atrasadas ? (
+                  <div style={{ fontSize: 11.5, color: '#a8322a' }}>
+                    {e.atrasadas} atrasadas
+                    <button
+                      onClick={() => setRepartir(v)} title="Repartirlas en sus próximos días de trabajo"
+                      style={{ display: 'block', marginLeft: 'auto', background: 'none', border: 'none', padding: 0, color: '#157347', fontWeight: 700, fontSize: 11.5, cursor: 'pointer' }}
+                    >Repartir</button>
+                  </div>
+                ) : null}
               </div>
               <div><span style={{ fontSize: 12, fontWeight: 600, padding: '4px 10px', borderRadius: 20, color: s.color, background: s.fondo, whiteSpace: 'nowrap' }}>{s.texto}</span></div>
               <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 {v.rutaConfig && (
-                  <button style={boton.suave} disabled={!!renovando} onClick={() => renovar([v.id])} title="Agrega el siguiente periodo con la misma zona, giros y ritmo">Renovar</button>
+                  <button style={boton.suave} disabled={!!renovando} onClick={() => setConfirmarRenovar([v.id])} title="Agrega el siguiente periodo con la misma zona, giros y ritmo">Renovar</button>
                 )}
                 <button style={boton.secundario} onClick={() => navigate(`/rutas/${v.id}`)}>{v.rutaConfig ? 'Ajustar' : 'Planear'}</button>
               </div>
@@ -197,6 +252,57 @@ export function Rutas() {
           );
         })}
       </Card>
+
+      {confirmarRenovar && (() => {
+        const lista = confirmarRenovar.map((id) => vendedores.find((v) => v.id === id)).filter((v): v is Vendedor => !!v?.rutaConfig);
+        return (
+          <Modal
+            titulo={lista.length === 1 ? `Renovar la ruta de ${lista[0].nombre}` : `Renovar ${lista.length} rutas`}
+            subtitulo="Se agrega el siguiente periodo con la misma zona, giros y ritmo, y se publica sin vista previa."
+            onClose={() => setConfirmarRenovar(null)}
+            pie={<>
+              <button style={boton.secundario} onClick={() => setConfirmarRenovar(null)}>Cancelar</button>
+              <button style={boton.primario} onClick={() => renovar(lista.map((v) => v.id))}>{lista.length === 1 ? 'Renovar ruta' : `Renovar ${lista.length} rutas`}</button>
+            </>}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: '#3a4a41' }}>
+              {lista.slice(0, 8).map((v) => (
+                <div key={v.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
+                  <b style={{ flex: 'none' }}>{v.nombre}</b>
+                  <span style={{ color: '#6f7d75' }}>
+                    desde el {etiquetaDia(inicioRenovacion(v, estado.get(v.id)), false)} · {DURACION[v.rutaConfig!.semanas]} · {deRutaPorDia(v)} negocios por día
+                  </span>
+                </div>
+              ))}
+              {lista.length > 8 && <div style={{ color: '#6f7d75' }}>y {lista.length - 8} más.</div>}
+              <div style={{ marginTop: 6, fontSize: 12.5, color: '#8a978f' }}>{lista.length === 1 ? 'Lo que ya tiene' : 'Lo que ya tienen'} pendiente no se toca. Para cambiar zona, giros o ritmo usa "Ajustar".</div>
+            </div>
+          </Modal>
+        );
+      })()}
+
+      {repartir && (() => {
+        const n = estado.get(repartir.id)?.atrasadas ?? 0;
+        const tope = topeAtrasadas(repartir);
+        return (
+          <Modal
+            titulo={`Repartir ${n} visitas atrasadas de ${repartir.nombre}`} onClose={() => !repartiendo && setRepartir(null)}
+            pie={<>
+              <button style={boton.secundario} onClick={() => setRepartir(null)} disabled={repartiendo}>Cancelar</button>
+              <button style={{ ...boton.primario, opacity: repartiendo ? 0.6 : 1 }} onClick={repartirAtrasadas} disabled={repartiendo}>{repartiendo ? 'Repartiendo…' : 'Repartir'}</button>
+            </>}
+          >
+            <div style={{ fontSize: 13.5, color: '#3a4a41', lineHeight: 1.55 }}>
+              Hoy se le juntan en su lista sin límite. Al repartirlas:
+              <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+                <li>Pasan a sus próximos días de trabajo, a partir de mañana (≈ {Math.ceil(n / tope)} {Math.ceil(n / tope) === 1 ? 'día' : 'días'}).</li>
+                <li>Cada día recibe como máximo <b>{tope} extra</b> (la mitad de lo que trae su ruta por día).</li>
+                <li>Cada una va al día cuyas paradas le quedan más cerca, en el lugar del recorrido que menos lo alarga.</li>
+              </ul>
+            </div>
+          </Modal>
+        );
+      })()}
     </div>
   );
 }

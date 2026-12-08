@@ -6,7 +6,7 @@ import { useUbicacion } from '../ubicacion';
 import {
   listarVisitasPendientes, progresoConCache, progresoEnCache, prospectosConCache, rutaEnCache, useCambiosDeRuta,
 } from '../offline';
-import { agruparRuta, horaCita, siguienteParada, textoDistancia, textoHora, type Parada } from '../ruta';
+import { agruparRuta, horaCita, numeroParada, siguienteParada, textoDistancia, textoHora, useOrdenRuta, type Parada } from '../ruta';
 import { agruparLlamadas } from '../llamadas';
 import { etiquetaDia, fechaLarga, fechaLocal } from '../fechas';
 import { useRecorrido } from '../recorrido';
@@ -95,7 +95,8 @@ export function Hoy() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [cargar]);
 
-  const ruta = useMemo(() => agruparRuta(lista ?? [], posicion), [lista, posicion]);
+  const [ordenRuta, setOrdenRuta] = useOrdenRuta();
+  const ruta = useMemo(() => agruparRuta(lista ?? [], posicion, ordenRuta), [lista, posicion, ordenRuta]);
   const llamadas = useMemo(() => agruparLlamadas(lista ?? [], posicion), [lista, posicion]);
   const porLlamar = llamadas.grupos.reduce((n, g) => n + g.paradas.length, 0);
 
@@ -216,8 +217,16 @@ export function Hoy() {
           )}
 
           {restoHoy.length > 0 && (
-            <Seccion titulo={`Más paradas de hoy · ${restoHoy.length}`} nota={posicion ? 'La más cercana primero' : undefined} tour={citasHoy.length ? undefined : 'lista'}>
-              {restoHoy.map((p, i) => <ParadaFila key={p.id} parada={p} numero={i + 2} />)}
+            <Seccion
+              titulo={`Más paradas de hoy · ${restoHoy.length}`} tour={citasHoy.length ? undefined : 'lista'}
+              nota={posicion ? (
+                <span role="group" aria-label="Orden de las paradas" style={{ display: 'flex', gap: 6 }}>
+                  <button className="chip tap" data-track="Orden de la ruta: planeado" aria-pressed={ordenRuta === 'plan'} onClick={() => setOrdenRuta('plan')}>Como se planeó</button>
+                  <button className="chip tap" data-track="Orden de la ruta: cercanía" aria-pressed={ordenRuta === 'cercania'} onClick={() => setOrdenRuta('cercania')}>Más cercana</button>
+                </span>
+              ) : undefined}
+            >
+              {restoHoy.map((p, i) => <ParadaFila key={p.id} parada={p} numero={numeroParada(p, ordenRuta, i + 2)} />)}
             </Seccion>
           )}
 
@@ -695,12 +704,12 @@ function BotonVista({ activa, onClick, children }: { activa: boolean; onClick: (
   );
 }
 
-function Seccion({ titulo, nota, tour, children }: { titulo: string; nota?: string; tour?: string; children: React.ReactNode }) {
+function Seccion({ titulo, nota, tour, children }: { titulo: string; nota?: React.ReactNode; tour?: string; children: React.ReactNode }) {
   return (
     <section data-tour={tour}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, marginBottom: 10 }}>
         <h2 className="section-title" style={{ margin: 0 }}>{titulo}</h2>
-        {nota && <span style={{ fontSize: 13, fontWeight: 600, color: '#8a978f' }}>{nota}</span>}
+        {nota && (typeof nota === 'string' ? <span style={{ fontSize: 13, fontWeight: 600, color: '#8a978f' }}>{nota}</span> : nota)}
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{children}</div>
     </section>

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Prospecto } from './api';
 import { fechaLocal } from './fechas';
 
@@ -60,10 +61,47 @@ export function porCercania(a: Parada, b: Parada): number {
   return (a.fechaPlan ?? '').localeCompare(b.fechaPlan ?? '') || (a.orden ?? 0) - (b.orden ?? 0);
 }
 
+// En qué orden ve sus paradas de hoy: como las planeó el admin (el mismo
+// recorrido y los mismos números que vio al armar la ruta) o la más cercana
+// a donde está primero. Se recuerda en el dispositivo.
+export type OrdenRuta = 'plan' | 'cercania';
+const LLAVE_ORDEN = 'aviva.ordenRuta';
+
+export function leerOrdenRuta(): OrdenRuta {
+  try { return localStorage.getItem(LLAVE_ORDEN) === 'cercania' ? 'cercania' : 'plan'; } catch { return 'plan'; }
+}
+
+export function useOrdenRuta(): [OrdenRuta, (o: OrdenRuta) => void] {
+  const [orden, setOrden] = useState<OrdenRuta>(leerOrdenRuta);
+  const cambiar = (o: OrdenRuta) => {
+    setOrden(o);
+    try { localStorage.setItem(LLAVE_ORDEN, o); } catch { /* sin espacio: vale solo esta vez */ }
+  };
+  return [orden, cambiar];
+}
+
+// Número de la parada en la lista de hoy: con el orden planeado, el que le
+// puso el admin (lo atrasado no tiene); con cercanía, su lugar en la lista.
+export function numeroParada(p: Parada, orden: OrdenRuta, lugar: number, hoy = fechaLocal()): number | undefined {
+  if (orden === 'cercania') return lugar;
+  return p.fechaPlan === hoy && p.orden ? p.orden : undefined;
+}
+
+// Con el orden planeado: lo de hoy en el orden del admin y luego lo
+// atrasado (que ya no tiene un lugar en el recorrido), la más cercana primero.
+function porPlan(hoy: string) {
+  return (a: Parada, b: Parada) => {
+    const aHoy = a.fechaPlan === hoy;
+    const bHoy = b.fechaPlan === hoy;
+    if (aHoy !== bHoy) return aHoy ? -1 : 1;
+    return aHoy ? (a.orden ?? 0) - (b.orden ?? 0) : porCercania(a, b);
+  };
+}
+
 export interface RutaAgrupada {
   // Citas de hoy (agendadas por teléfono), por hora.
   citasHoy: Parada[];
-  // Lo demás que toca hoy más lo atrasado, la más cercana primero.
+  // Lo demás que toca hoy más lo atrasado, según el orden que eligió.
   hoy: Parada[];
   // Pendientes sin día asignado (listas de antes del planeador por días).
   sinFecha: Parada[];
@@ -74,11 +112,12 @@ export interface RutaAgrupada {
   planeadosHoy: number;
 }
 
-export function agruparRuta(lista: Prospecto[], pos: Posicion | null, hoy = fechaLocal()): RutaAgrupada {
+export function agruparRuta(lista: Prospecto[], pos: Posicion | null, orden: OrdenRuta = 'plan', hoy = fechaLocal()): RutaAgrupada {
   const pendientes = lista.filter((p) => p.estado === 'por_visitar').map((p) => conDistancia(p, pos, hoy));
   const esCitaHoy = (p: Parada) => p.fechaPlan === hoy && !!horaCita(p);
   const citasHoy = pendientes.filter(esCitaHoy).sort((a, b) => horaCita(a)!.localeCompare(horaCita(b)!));
-  const hoyLista = pendientes.filter((p) => p.fechaPlan && p.fechaPlan <= hoy && !esCitaHoy(p)).sort(porCercania);
+  const hoyLista = pendientes.filter((p) => p.fechaPlan && p.fechaPlan <= hoy && !esCitaHoy(p))
+    .sort(orden === 'plan' ? porPlan(hoy) : porCercania);
   // Una ruta vieja por semanas solo se muestra cuando ya empezó su semana.
   const sinFecha = pendientes.filter((p) => !p.fechaPlan && (!p.semanaInicio || p.semanaInicio <= hoy)).sort(porCercania);
 
@@ -103,7 +142,7 @@ export function agruparRuta(lista: Prospecto[], pos: Posicion | null, hoy = fech
 }
 
 // Una cita manda cuando falta una hora o menos (o ya pasó su hora); si no,
-// la parada más cercana.
+// la primera de la lista de hoy (según el orden que eligió).
 const MINUTOS_ANTES_DE_CITA = 60;
 
 export function siguienteParada(r: RutaAgrupada, ahora = new Date()): Parada | undefined {
