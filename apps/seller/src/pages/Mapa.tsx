@@ -22,7 +22,9 @@ import { AvisoZona } from '../components/AvisoZona';
 // Todo se pinta en una sola capa de canvas que los agrupa cuando están
 // amontonados.
 // Se carga solo al abrir esta pestaña: Google Maps es lo más pesado de la
-// app para una tablet de gama baja.
+// app para una tablet de gama baja. El mapa y lo ya bajado se conservan al
+// cambiar de pestaña: al volver se ve al instante donde se dejó, sin crear
+// otro mapa (cada mapa nuevo también cuenta como una carga para Google).
 
 const RADIO_MAX_M = 8000;
 // Con la vista más grande que esto (radio del centro a la esquina) se usa el
@@ -42,6 +44,30 @@ const TERRITORIO = 1;
 const OTRO_DIA = 2;
 
 interface PuntoMapa { lat: number; lng: number; tipo: number; peso?: number; prospecto?: Prospecto; leadId?: string }
+type Resumen = { celdas: [number, number, number][]; total: number; en: number };
+
+// Lo que sobrevive entre visitas a la pestaña (del mismo vendedor).
+interface Guardado {
+  vendedorId: string;
+  div: HTMLDivElement | null;
+  mapa: google.maps.Map | null;
+  capa: CapaPuntos | null;
+  // Negocios del territorio ya bajados (id → [lat, lng]) y las áreas que cubren.
+  delTerritorio: Map<string, [number, number]>;
+  cubiertas: AreaCubierta[];
+  resumen: Resumen | null;
+}
+let guardado: Guardado | null = null;
+// El toque en un punto va al Mapa montado ahora (la capa vive más que él).
+let alTocarPunto: ((i: number) => void) | null = null;
+
+function guardadoDe(vendedorId: string): Guardado {
+  if (guardado?.vendedorId !== vendedorId) {
+    guardado?.capa?.quitar();
+    guardado = { vendedorId, div: null, mapa: null, capa: null, delTerritorio: new Map(), cubiertas: [], resumen: null };
+  }
+  return guardado;
+}
 
 export function Mapa() {
   const { vendedor } = useSession();
@@ -49,12 +75,11 @@ export function Mapa() {
   const navigate = useNavigate();
   const cambios = useCambiosDeRuta();
   const [lista, setLista] = useState<Prospecto[]>(() => (vendedor ? rutaEnCache(vendedor.id) ?? [] : []));
-  // Negocios del territorio ya bajados (id → [lat, lng]) y las áreas que cubren.
-  const delTerritorio = useRef(new Map<string, [number, number]>());
-  const cubiertas = useRef<AreaCubierta[]>([]);
-  const [versionArea, setVersionArea] = useState(0);
+  const g = guardadoDe(vendedor?.id ?? '');
+  const [versionArea, setVersionArea] = useState(() => (g.delTerritorio.size ? 1 : 0));
   const [sinTerritorio, setSinTerritorio] = useState(false);
-  const [resumen, setResumen] = useState<{ celdas: [number, number, number][]; total: number; en: number } | null>(null);
+  const [resumen, setResumenEstado] = useState<Resumen | null>(g.resumen);
+  const setResumen = (r: Resumen) => { g.resumen = r; setResumenEstado(r); };
   const [alejado, setAlejado] = useState(false);
   const [cargandoArea, setCargandoArea] = useState(false);
   const [seleccion, setSeleccion] = useState<Parada | null>(null);
@@ -87,7 +112,7 @@ export function Mapa() {
     const territorio: PuntoMapa[] = alejado && resumen
       ? resumen.celdas.map(([lat, lng, n]) => ({ lat, lng, tipo: TERRITORIO, peso: n }))
       : versionArea > 0
-      ? [...delTerritorio.current].filter(([id]) => !visitados.has(`lead:${id}`)).map(([id, [lat, lng]]) => ({ lat, lng, tipo: TERRITORIO, leadId: id }))
+      ? [...g.delTerritorio].filter(([id]) => !visitados.has(`lead:${id}`)).map(([id, [lat, lng]]) => ({ lat, lng, tipo: TERRITORIO, leadId: id }))
       : leadsEnCopia(vendedor.id).map((p) => ({ lat: p.lat!, lng: p.lng!, tipo: TERRITORIO, prospecto: p }));
     // Los suyos encima (se dibujan al final).
     return [...despues, ...territorio, ...suyos];
@@ -121,21 +146,55 @@ export function Mapa() {
 
   useEffect(() => {
     let cancelado = false;
-    loadGoogleMaps()
-      .then((g) => {
-        if (cancelado || !contenedor.current || mapa.current) return;
-        const m = new g.maps.Map(contenedor.current, {
-          center: posicion ?? { lat: 20.6597, lng: -103.3496 }, zoom: 15, disableDefaultUI: true, zoomControl: true,
-          clickableIcons: false, gestureHandling: 'greedy', tilt: 0,
-        });
-        mapa.current = m;
-        centrado.current = !!posicion;
-        capa.current = crearCapaPuntos(m, { colores: COLORES, radio: 8, agruparDesde: 400, onClic: (i) => tocarRef.current(i) });
-        m.addListener('idle', () => alMover());
-        setListo(true);
-      })
-      .catch(() => !cancelado && setError('No se pudo cargar el mapa. Revisa tu señal; mientras tanto usa la lista "Cerca de ti".'));
-    return () => { cancelado = true; capa.current?.quitar(); capa.current = null; };
+    let escucha: google.maps.MapsEventListener | null = null;
+    alTocarPunto = (i) => tocarRef.current(i);
+    const montar = () => {
+      if (cancelado || !contenedor.current || !g.mapa || !g.div) return;
+      contenedor.current.appendChild(g.div);
+      mapa.current = g.mapa;
+      capa.current = g.capa;
+      escucha = g.mapa.addListener('idle', () => alMoverRef.current());
+      setListo(true);
+    };
+    if (g.mapa) {
+      // Ya existía: se vuelve a poner donde estaba y se revisa si hay algo vencido.
+      centrado.current = true;
+      montar();
+      requestAnimationFrame(() => alMoverRef.current());
+    } else {
+      loadGoogleMaps()
+        .then((gm) => {
+          if (cancelado || g.mapa) { montar(); return; }
+          const div = document.createElement('div');
+          div.style.cssText = 'position:absolute;inset:0';
+          contenedor.current?.appendChild(div);
+          const m = new gm.maps.Map(div, {
+            center: posicion ?? { lat: 20.6597, lng: -103.3496 }, zoom: 15, disableDefaultUI: true, zoomControl: true,
+            clickableIcons: false, gestureHandling: 'greedy', tilt: 0,
+          });
+          g.div = div;
+          g.mapa = m;
+          g.capa = crearCapaPuntos(m, { colores: COLORES, radio: 8, agruparDesde: 400, onClic: (i) => alTocarPunto?.(i) });
+          centrado.current = !!posicion;
+          montar();
+        })
+        .catch(() => !cancelado && setError('No se pudo cargar el mapa. Revisa tu señal; mientras tanto usa la lista "Cerca de ti".'));
+    }
+    return () => {
+      cancelado = true;
+      escucha?.remove();
+      alTocarPunto = null;
+      // El mapa no se destruye: se guarda para la próxima vez. Lo que es de
+      // esta visita (su marcador, las zonas) sí se quita.
+      g.capa?.setSeleccion(null);
+      g.div?.remove();
+      yo.current?.setMap(null);
+      yo.current = null;
+      zonasDibujadas.current.forEach((z) => z.setMap(null));
+      zonasDibujadas.current = [];
+      mapa.current = null;
+      capa.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -160,6 +219,8 @@ export function Mapa() {
   };
   const resumenRef = useRef(resumen);
   resumenRef.current = resumen;
+  const alMoverRef = useRef(alMover);
+  alMoverRef.current = alMover;
 
   // Los negocios del territorio alrededor de lo que se ve, si esa área no se
   // bajó hace poco.
@@ -167,8 +228,8 @@ export function Mapa() {
   const cargarArea = (centro: { lat: number; lng: number }, radioVista: number) => {
     if (!vendedor) return;
     const ahora = Date.now();
-    cubiertas.current = cubiertas.current.filter((c) => ahora - c.en < VIGENCIA_AREA_MS);
-    if (cubiertas.current.some((c) => distanciaAprox(c, centro) + Math.min(radioVista, RADIO_MAX_M) <= c.radio)) return;
+    g.cubiertas = g.cubiertas.filter((c) => ahora - c.en < VIGENCIA_AREA_MS);
+    if (g.cubiertas.some((c) => distanciaAprox(c, centro) + Math.min(radioVista, RADIO_MAX_M) <= c.radio)) return;
     const radio = Math.min(RADIO_MAX_M, Math.max(1000, radioVista * HOLGURA_AREA));
     const n = ++pedidoArea.current;
     setCargandoArea(true);
@@ -176,15 +237,15 @@ export function Mapa() {
       .then((r) => {
         setSinTerritorio(!!r.sinTerritorio);
         const cubierto = r.radioM ?? (r.recortado ? 0 : radio);
-        const cache = delTerritorio.current;
-        if (cache.size + r.ids.length > MAX_EN_MEMORIA) { cache.clear(); cubiertas.current = []; }
+        const cache = g.delTerritorio;
+        if (cache.size + r.ids.length > MAX_EN_MEMORIA) { cache.clear(); g.cubiertas = []; }
         // Lo que estaba dentro del área y ya no vino: otro lo visitó o salió del territorio.
         const llegaron = new Set(r.ids);
         for (const [id, [lat, lng]] of cache) {
           if (!llegaron.has(id) && distanciaAprox(centro, { lat, lng }) <= cubierto) cache.delete(id);
         }
         r.ids.forEach((id, i) => cache.set(id, r.puntos[i]));
-        if (cubierto > 0) cubiertas.current = [...cubiertas.current.slice(-30), { ...centro, radio: cubierto, en: Date.now() }];
+        if (cubierto > 0) g.cubiertas = [...g.cubiertas.slice(-30), { ...centro, radio: cubierto, en: Date.now() }];
         setVersionArea((v) => v + 1);
       })
       .catch(() => {})

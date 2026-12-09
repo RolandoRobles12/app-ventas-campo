@@ -9,8 +9,9 @@
 // - Los grupos se calculan una vez por nivel de zoom, en coordenadas del
 //   mundo y no de la pantalla: al arrastrar el mapa no cambian ni brincan, y
 //   ninguna burbuja se encima con otra.
-// - El canvas es más grande que el mapa (medio mapa de margen por lado): al
-//   alejar o arrastrar no se ve dónde termina antes de volver a pintar.
+// - El canvas es más grande que el mapa (un margen por lado) y se mueve solo
+//   con el mapa: al arrastrar no se vuelve a pintar hasta acercarse a su
+//   orilla, y no se ve dónde termina.
 //
 // El canvas no recibe el mouse (pointer-events: none): el clic y el cursor
 // salen de los eventos del mapa, así arrastrar el mapa sigue igual.
@@ -48,10 +49,14 @@ export interface CapaPuntos {
 const DISTANCIA_GRUPO = 72;
 // Desde este zoom (calles) ya no se agrupa: se ve cada negocio.
 const ZOOM_SIN_GRUPOS = 17;
-// Margen del canvas alrededor del mapa, en fracción de su tamaño.
-const MARGEN = 0.5;
-// Tope de resolución: el canvas es 2× el mapa por lado y con más se vuelve pesado.
-const DPR_MAX = 1.5;
+// Margen del canvas alrededor del mapa, en fracción de su tamaño. El navegador
+// compone el canvas completo en cada cuadro del arrastre: con medio mapa de
+// margen y resolución 1.5 eran ~7 millones de px y el arrastre iba a ~8
+// cuadros por segundo en una tablet lenta; así va a ~60. Al alejar con el
+// botón (un nivel) se alcanza a ver la orilla un instante, hasta que termina.
+const MARGEN = 0.3;
+// Tope de resolución del canvas (se ve nítido y pesa 2.25 veces menos que a 2×).
+const DPR_MAX = 1.25;
 const TOPE_LAT = 85.05112878;
 
 // Coordenadas "de mundo" de Web Mercator en [0, 1): con dos puntos de
@@ -82,6 +87,8 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
   let dibujados: Dibujado[] = [];
   let grupos: { escala: number; lista: Grupo[] } | null = null;
   let zoomPintado: number | undefined;
+  // Dónde quedó la vista al pintar (px del mapa) y el margen pintado alrededor.
+  let pintadoEn: { x: number; y: number; ancho: number; alto: number; mx: number; my: number } | null = null;
   let pendiente = 0;
   let manita = false;
 
@@ -196,6 +203,7 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
     const cw = ancho + mx * 2;
     const ch = alto + my * 2;
     const dpr = Math.min(window.devicePixelRatio || 1, DPR_MAX);
+    pintadoEn = { x: pSW.x, y: pNE.y, ancho, alto, mx, my };
     canvas.style.left = `${pSW.x - mx}px`;
     canvas.style.top = `${pNE.y - my}px`;
     canvas.style.width = `${cw}px`;
@@ -318,8 +326,11 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
       : dom && 'changedTouches' in dom && dom.changedTouches[0] ? { x: dom.changedTouches[0].clientX, y: dom.changedTouches[0].clientY } : null;
     if (!p) return null;
     const caja = map.getDiv().getBoundingClientRect();
-    const x = p.x - caja.left;
-    const y = p.y - caja.top;
+    // Lo pintado está en px del mapa de cuando se pintó; si se movió desde
+    // entonces (no se repinta en cada cuadro), se corrige.
+    const corr = corrimiento();
+    const x = p.x - caja.left + corr.x;
+    const y = p.y - caja.top + corr.y;
     let mejor: Dibujado | null = null;
     let dMin = Infinity;
     for (const d of dibujados) {
@@ -330,10 +341,31 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
     return mejor;
   }
 
+  // Cuánto se movió la vista desde que se pintó (px).
+  function corrimiento(): { x: number; y: number } {
+    const proj = capa.getProjection();
+    const bounds = map.getBounds();
+    if (!pintadoEn || !proj || !bounds || map.getZoom() !== zoomPintado) return { x: 0, y: 0 };
+    const pNE = proj.fromLatLngToDivPixel(bounds.getNorthEast());
+    const pSW = proj.fromLatLngToDivPixel(bounds.getSouthWest());
+    if (!pNE || !pSW) return { x: 0, y: 0 };
+    return { x: pSW.x - pintadoEn.x, y: pNE.y - pintadoEn.y };
+  }
+
+  // Al arrastrar, el canvas se mueve solo junto con el mapa: volver a pintarlo
+  // en cada cuadro es lo que hacía lento el arrastre. Solo se pinta cuando la
+  // vista se acerca al borde de lo pintado (o cambió de tamaño).
+  function alMoverse() {
+    // Durante la animación del zoom Google escala el canvas: se pinta al terminar.
+    if (map.getZoom() !== zoomPintado || !pintadoEn) return;
+    const div = map.getDiv();
+    if (div.clientWidth !== pintadoEn.ancho || div.clientHeight !== pintadoEn.alto) { programar(); return; }
+    const c = corrimiento();
+    if (Math.abs(c.x) > pintadoEn.mx * 0.6 || Math.abs(c.y) > pintadoEn.my * 0.6) programar();
+  }
+
   const escuchas = [
-    // Al arrastrar se vuelve a pintar; durante la animación del zoom no
-    // (Google escala el canvas junto con el mapa): se pinta al terminar.
-    map.addListener('bounds_changed', () => { if (map.getZoom() === zoomPintado) programar(); }),
+    map.addListener('bounds_changed', alMoverse),
     map.addListener('idle', programar),
     map.addListener('click', (ev: google.maps.MapMouseEvent) => {
       const d = tocado(ev);
