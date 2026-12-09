@@ -5,7 +5,7 @@ import { isDenueConfigured, puntoEnPoligono, type PuntoGeo } from '../integratio
 import { ESTRATOS, GIROS_CON_SCIAN, SCIAN_POR_GIRO, TAMANO_PAGINA, cuantificar, paginaArea } from '../integrations/denueArea.js';
 import { contornoMunicipio, estados, municipios } from '../integrations/inegiGeo.js';
 import {
-  COL_LEADS, COL_TERRITORIOS, geohashDe, idLead, negociosTrabajados,
+  COL_LEADS, COL_TERRITORIOS, aplicarResumen, contarCeldas, geohashDe, resumenRef, idLead, negociosTrabajados,
   type ImportacionTerritorio, type LeadDoc, type TerritorioDoc,
 } from '../leads/modelo.js';
 
@@ -128,7 +128,7 @@ territoriosRouter.post('/', async (req, res) => {
   const doc: TerritorioDoc = {
     nombre, productoId, estado: b.municipios[0].cvegeo.slice(0, 2), municipios: b.municipios, recorte,
     giros: b.giros, estratos: b.estratos, vendedorIds, activo: true,
-    importacion: importacionInicial(tareasDe(b).length), total: 0, visitados: 0,
+    importacion: importacionInicial(tareasDe(b).length), total: 0, visitados: 0, resumenListo: true,
     creadoPor: req.user?.email ?? null, createdAt: Timestamp.now(),
   };
   const ref = await db.collection(COL_TERRITORIOS).add(doc);
@@ -232,11 +232,14 @@ territoriosRouter.post('/:id/importar', async (req, res) => {
   const inicio = Date.now();
   let creados = 0;
   let quitados = 0;
+  // Geohash de lo agregado y lo quitado en este paso (para el resumen por celdas).
+  const agregadosGh: (string | null)[] = [];
+  const quitadosGh: (string | null)[] = [];
   try {
     // Primero, tras editar: quitar los negocios sin visitar que ya no entran.
     while (imp.depurar && Date.now() - inicio < PASO_MS) {
       let q = db.collection(COL_LEADS).where('territorioId', '==', ref.id).orderBy('__name__')
-        .select('estado', 'municipio', 'giro', 'estrato', 'estratoNum', 'lat', 'lng').limit(LEADS_POR_REVISION);
+        .select('estado', 'municipio', 'giro', 'estrato', 'estratoNum', 'lat', 'lng', 'geohash').limit(LEADS_POR_REVISION);
       if (imp.depurarDespues) q = q.startAfter(db.collection(COL_LEADS).doc(imp.depurarDespues));
       const snap = await q.get();
       const fuera = snap.docs.filter((d) => d.get('estado') === 'disponible' && !sigueEntrando(d.data() as LeadDoc, t));
@@ -247,6 +250,7 @@ territoriosRouter.post('/:id/importar', async (req, res) => {
         for (const d of lote) batch.delete(d.ref, { lastUpdateTime: d.updateTime });
         await batch.commit();
         quitados += lote.length;
+        quitadosGh.push(...lote.map((d) => d.get('geohash') as string | null));
         imp.depurados = (imp.depurados ?? 0) + lote.length;
       }
       if (snap.size < LEADS_POR_REVISION) { imp.depurar = false; imp.depurarDespues = null; }
@@ -299,6 +303,7 @@ territoriosRouter.post('/:id/importar', async (req, res) => {
       }
       creados += nuevos.length;
       imp.creados += nuevos.length;
+      agregadosGh.push(...nuevos.map((n) => geohashDe(n.lat, n.lng)));
 
       // Página incompleta (o vacía): esa consulta ya no tiene más.
       if (recibidos < TAMANO_PAGINA) { imp.tarea++; imp.registro = 1; } else imp.registro += recibidos;
@@ -324,6 +329,10 @@ territoriosRouter.post('/:id/importar', async (req, res) => {
     return { ...actual, ...(vigente ? { importacion: imp } : {}), total: (actual.total ?? 0) + creados - quitados };
   });
   if (!final) return res.status(404).json({ error: 'NOT_FOUND', message: 'Ese territorio ya no existe.' });
+  // Resumen por celdas (mapa del vendedor): lo agregado menos lo quitado.
+  const delta = contarCeldas(agregadosGh);
+  for (const [c, n] of contarCeldas(quitadosGh)) delta.set(c, (delta.get(c) ?? 0) - n);
+  await aplicarResumen(ref.id, delta);
   res.json(shape(ref.id, final));
 });
 
@@ -341,6 +350,7 @@ territoriosRouter.delete('/:id', async (req, res) => {
   while (Date.now() - inicio < PASO_MS) {
     const snap = await db.collection(COL_LEADS).where('territorioId', '==', ref.id).select().limit(ESCRITURAS_POR_LOTE).get();
     if (snap.empty) {
+      await resumenRef(ref.id).delete();
       await ref.delete();
       return res.json({ eliminado: true, borrados, quedan: 0 });
     }

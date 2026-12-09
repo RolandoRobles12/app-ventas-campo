@@ -3,6 +3,7 @@ import { chunkArray } from './firestore-helpers.js';
 import { colorPara, inicialesDe } from './equipo.js';
 import { bucket } from './storageBucket.js';
 import { borrarGrabacionesDe } from './routes/grabaciones.js';
+import { cambioCelda, celdaDe, resumenRef } from './leads/modelo.js';
 
 // Vendedores de prueba: para que un admin use la app del vendedor en
 // producción con su propio correo sin ensuciar nada.
@@ -69,10 +70,12 @@ export async function borrarVendedorPrueba(vendedorId: string): Promise<Record<s
   // territorio, pero por si alguno quedó a su nombre, se libera.)
   const territorios = await db.collection('territorios').where('vendedorIds', 'array-contains', vendedorId).get();
   for (const t of territorios.docs) await t.ref.update({ vendedorIds: FieldValue.arrayRemove(vendedorId) });
-  const leads = await db.collection('leads').where('visitadoPor', '==', vendedorId).select('territorioId').get();
+  const leads = await db.collection('leads').where('visitadoPor', '==', vendedorId).select('territorioId', 'geohash').get();
   for (const l of leads.docs) {
     await l.ref.update({ estado: 'disponible', visitadoPor: null, visitadoEn: null, prospectoId: null });
+    const celda = celdaDe(l.get('geohash'));
     await db.collection('territorios').doc(l.get('territorioId')).update({ visitados: FieldValue.increment(-1) }).catch(() => {});
+    if (celda) await resumenRef(l.get('territorioId')).set(cambioCelda(celda, 1), { merge: true });
   }
   conteo.leads = leads.size;
   await db.collection('opinionEstado').doc(vendedorId).delete();
