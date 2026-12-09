@@ -1,9 +1,8 @@
 import { Router } from 'express';
-import { distanceBetween, geohashQueryBounds } from 'geofire-common';
 import { db } from '../db.js';
-import { chunkArray } from '../firestore-helpers.js';
 import { puedeActuarComoVendedor, vendedorAjeno } from '../auth.js';
-import { dentroDeAlguna, poligonosDeVendedor } from '../zonasRestringidas.js';
+import { poligonosDeVendedor } from '../zonasRestringidas.js';
+import { disponiblesCercanos } from '../leads/busqueda.js';
 import { COL_LEADS, centroCelda, resumenDe, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.js';
 
 // Prospectos de los territorios de un vendedor, para la app:
@@ -13,14 +12,13 @@ import { COL_LEADS, centroCelda, resumenDe, territoriosDeVendedor, type LeadDoc 
 //                                           (mapa alejado: todo el territorio
 //                                           sin bajar miles de negocios)
 // Las tres dicen `sinTerritorio` si no tiene ningún territorio activo.
-// Nunca se lee la lista completa: se consulta por geohash (celdas alrededor
-// del punto) y se amplía el radio solo si cerca no hay suficientes.
+// Nunca se lee la lista completa: se busca de lo más cercano a lo más lejano
+// por celdas de geohash (ver leads/busqueda.ts).
 export const leadsRouter = Router();
 
-// Radios que se prueban, del más chico al más grande, hasta juntar `limite`.
-const RADIOS_M = [700, 1500, 3000, 6000, 12000, 25000];
+// Hasta dónde se buscan los más cercanos ("Cerca de ti").
+const RADIO_CERCA_MAX = 25000;
 const MAX_LIMITE = 200;
-const MAX_POR_CELDA = 800;
 const MAX_PUNTOS_AREA = 4000;
 const RADIO_AREA_MAX = 8000;
 
@@ -32,35 +30,6 @@ export interface LeadCercano {
 // ~1 m de precisión: suficiente para el mapa y la respuesta pesa menos.
 const redondear = (v: number) => Math.round(v * 1e5) / 1e5;
 const num = (v: unknown) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);
-
-// Los disponibles de sus territorios dentro de `radioM` del punto, sin los
-// que caen donde él no puede ir, del más cercano al más lejano.
-// Con `soloUbicacion` (el mapa) Firestore manda solo las coordenadas de cada
-// negocio y no el documento completo: llegan miles y es mucho menos que bajar.
-async function disponiblesEnRadio(territorios: string[], centro: [number, number], radioM: number, fuera: { lat: number; lng: number }[][], soloUbicacion = false) {
-  const bounds = geohashQueryBounds(centro, radioM);
-  const consultas = chunkArray(territorios).flatMap((ids) => bounds.map(([a, b]) => {
-    let q = db.collection(COL_LEADS)
-      .where('territorioId', 'in', ids).where('estado', '==', 'disponible')
-      .orderBy('geohash').startAt(a).endAt(b).limit(MAX_POR_CELDA);
-    if (soloUbicacion) q = q.select('lat', 'lng');
-    return q.get();
-  }));
-  const vistos = new Set<string>();
-  const out: LeadCercano[] = [];
-  for (const snap of await Promise.all(consultas)) {
-    for (const d of snap.docs) {
-      if (vistos.has(d.id)) continue;
-      vistos.add(d.id);
-      const l = d.data() as LeadDoc;
-      if (l.lat == null || l.lng == null) continue;
-      const distanciaM = distanceBetween([l.lat, l.lng], centro) * 1000;
-      if (distanciaM > radioM || dentroDeAlguna(l, fuera)) continue;
-      out.push({ id: d.id, territorioId: l.territorioId, negocioId: l.negocioId, nombre: l.nombre, direccion: l.direccion, giro: l.giro, telefono: l.telefono, lat: l.lat, lng: l.lng, distanciaM: Math.round(distanciaM) });
-    }
-  }
-  return out.sort((a, b) => a.distanciaM - b.distanciaM);
-}
 
 async function contexto(req: import('express').Request, res: import('express').Response) {
   const vendedorId = typeof req.query.vendedorId === 'string' ? req.query.vendedorId : '';
@@ -80,14 +49,13 @@ leadsRouter.get('/cerca', async (req, res) => {
   if (!ctx) return;
   const limite = Math.min(MAX_LIMITE, Math.max(1, Math.round(num(req.query.limite)) || 30));
   if (!ctx.territorios.length) return res.json({ items: [], radioM: 0, hayMas: false, sinTerritorio: true });
-  let items: LeadCercano[] = [];
-  let radioM = 0;
-  for (const r of RADIOS_M) {
-    radioM = r;
-    items = await disponiblesEnRadio(ctx.territorios, ctx.centro, r, ctx.fuera);
-    if (items.length > limite) break;
-  }
-  res.json({ items: items.slice(0, limite), radioM, hayMas: items.length > limite, sinTerritorio: false });
+  // Uno de más para saber si hay más.
+  const r = await disponiblesCercanos({ territorios: ctx.territorios, centro: ctx.centro, radioM: RADIO_CERCA_MAX, max: limite + 1, fuera: ctx.fuera });
+  const items: LeadCercano[] = r.items.slice(0, limite).map(({ id, lead: l, distanciaM }) => ({
+    id, territorioId: l.territorioId, negocioId: l.negocioId, nombre: l.nombre, direccion: l.direccion, giro: l.giro, telefono: l.telefono,
+    lat: l.lat!, lng: l.lng!, distanciaM: Math.round(distanciaM),
+  }));
+  res.json({ items, radioM: Math.round(r.cubiertoM), hayMas: r.items.length > limite, sinTerritorio: false });
 });
 
 // Puntos alrededor del centro del mapa: [lat, lng] e ids, en el mismo orden.
@@ -96,13 +64,13 @@ leadsRouter.get('/area', async (req, res) => {
   if (!ctx) return;
   const radioM = Math.min(RADIO_AREA_MAX, Math.max(200, Math.round(num(req.query.radio)) || 2000));
   if (!ctx.territorios.length) return res.json({ puntos: [], ids: [], recortado: false, radioM, sinTerritorio: true });
-  const items = await disponiblesEnRadio(ctx.territorios, ctx.centro, radioM, ctx.fuera, true);
-  const visibles = items.slice(0, MAX_PUNTOS_AREA);
-  const recortado = items.length > visibles.length;
-  // Hasta dónde está completo: si se recortó, hasta el último que cupo (van
-  // del más cercano al más lejano). La app no vuelve a pedir lo que ya cubrió.
-  const cubierto = recortado ? visibles[visibles.length - 1].distanciaM : radioM;
-  res.json({ puntos: visibles.map((i) => [redondear(i.lat), redondear(i.lng)]), ids: visibles.map((i) => i.id), recortado, radioM: cubierto, sinTerritorio: false });
+  const r = await disponiblesCercanos({ territorios: ctx.territorios, centro: ctx.centro, radioM, max: MAX_PUNTOS_AREA, fuera: ctx.fuera, soloUbicacion: true });
+  // Hasta dónde está completo (van del más cercano al más lejano): la app no
+  // vuelve a pedir lo que ya cubrió.
+  res.json({
+    puntos: r.items.map((i) => [redondear(i.lead.lat!), redondear(i.lead.lng!)]), ids: r.items.map((i) => i.id),
+    recortado: r.cubiertoM < radioM, radioM: Math.floor(r.cubiertoM), sinTerritorio: false,
+  });
 });
 
 // Disponibles por celda de todos sus territorios: [lat, lng, cuántos] del

@@ -80,7 +80,7 @@ export function Mapa() {
   const [sinTerritorio, setSinTerritorio] = useState(false);
   const [resumen, setResumenEstado] = useState<Resumen | null>(g.resumen);
   const setResumen = (r: Resumen) => { g.resumen = r; setResumenEstado(r); };
-  const [alejado, setAlejado] = useState(false);
+  const [alejado, setAlejado] = useState(() => (g.mapa ? radioDeVista(g.mapa) > RADIO_DETALLE_M : false));
   const [cargandoArea, setCargandoArea] = useState(false);
   const [seleccion, setSeleccion] = useState<Parada | null>(null);
   const [error, setError] = useState('');
@@ -153,7 +153,13 @@ export function Mapa() {
       contenedor.current.appendChild(g.div);
       mapa.current = g.mapa;
       capa.current = g.capa;
-      escucha = g.mapa.addListener('idle', () => alMoverRef.current());
+      const m = g.mapa;
+      // El resumen o el detalle se elige en cuanto cambia el zoom (no al
+      // terminar): si no, al acercar se veía un instante la cuadrícula de
+      // zonas y al alejar los negocios sueltos de lo ya bajado.
+      const alZoom = m.addListener('zoom_changed', () => setAlejado(radioDeVista(m) > RADIO_DETALLE_M));
+      const alParar = m.addListener('idle', () => alMoverRef.current());
+      escucha = { remove: () => { alZoom.remove(); alParar.remove(); } };
       setListo(true);
     };
     if (g.mapa) {
@@ -206,7 +212,7 @@ export function Mapa() {
     if (!b || !vendedor) return;
     const centro = b.getCenter().toJSON();
     const radioVista = distanciaAprox(centro, b.getNorthEast().toJSON());
-    const lejos = radioVista > RADIO_DETALLE_M;
+    const lejos = radioDeVista(mapa.current!) > RADIO_DETALLE_M;
     setAlejado(lejos);
     if (!lejos) cargarArea(centro, radioVista);
     // El resumen también da el total del territorio (leyenda): se pide aunque esté cerca.
@@ -306,6 +312,15 @@ export function Mapa() {
         )}
       </div>
 
+      {!error && !sinTerritorio && cargandoArea && !alejado && (
+        <div style={{ position: 'absolute', top: 70, left: 14, right: 14, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
+          <span className="aparecer" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: '#fff', color: '#163d2a', borderRadius: 12, padding: '9px 14px', fontSize: 14, fontWeight: 700, boxShadow: '0 4px 12px rgba(0,0,0,.18)' }}>
+            <span className="girando" style={{ width: 14, height: 14, borderRadius: '50%', border: '2.5px solid #cfe3d6', borderTopColor: '#1d8f5a' }} />
+            Cargando negocios de esta zona…
+          </span>
+        </div>
+      )}
+
       {(error || sinTerritorio) && (
         <div style={{ position: 'absolute', top: 70, left: 14, right: 14, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
           <span style={{ background: '#163d2a', color: '#fff', borderRadius: 12, padding: '9px 14px', fontSize: 14, fontWeight: 700, boxShadow: '0 4px 12px rgba(0,0,0,.2)' }}>
@@ -359,6 +374,15 @@ function Leyenda({ color, texto }: { color: string; texto: string }) {
       <span style={{ width: 12, height: 12, borderRadius: '50%', background: color, border: '2px solid #fff', boxShadow: '0 0 0 1px rgba(0,0,0,.12)' }} />{texto}
     </span>
   );
+}
+
+// Del centro a la esquina de lo que se ve, en metros, según el zoom (sirve
+// también a media animación, cuando los límites aún no se actualizan).
+function radioDeVista(m: google.maps.Map): number {
+  const div = m.getDiv();
+  const lat = m.getCenter()?.lat() ?? 19;
+  const mPorPx = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / 2 ** (m.getZoom() ?? 15);
+  return (Math.hypot(div.clientWidth, div.clientHeight) / 2) * mPorPx;
 }
 
 // Distancia aproximada en metros (basta para el radio de la consulta).
