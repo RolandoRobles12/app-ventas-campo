@@ -13,7 +13,7 @@ import { leerConfigApp } from '../configApp.js';
 import { sospechasGps, type SospechaGps } from '../sospechaGps.js';
 import { ligar, SOLICITUD, type ResultadoLigar, type Vinculo } from '../solicitudes.js';
 import { idsDePrueba } from '../prueba.js';
-import { COL_LEADS, COL_TERRITORIOS, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.js';
+import { COL_LEADS, COL_TERRITORIOS, cambioCelda, celdaDe, resumenRef, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.js';
 
 export const visitasRouter = Router();
 
@@ -129,7 +129,11 @@ async function tomarLead(leadId: string, vendedorId: string): Promise<{ prospect
     tx.set(pRef, data);
     if (!deOtro && !prueba) {
       tx.update(leadRef, { estado: 'visitado', visitadoPor: vendedorId, visitadoEn: Timestamp.now(), prospectoId: pRef.id });
-      if (l.estado === 'disponible') tx.update(db.collection(COL_TERRITORIOS).doc(l.territorioId), { visitados: FieldValue.increment(1) });
+      if (l.estado === 'disponible') {
+        tx.update(db.collection(COL_TERRITORIOS).doc(l.territorioId), { visitados: FieldValue.increment(1) });
+        const celda = celdaDe(l.geohash);
+        if (celda) tx.set(resumenRef(l.territorioId), cambioCelda(celda, -1), { merge: true });
+      }
     }
     return { prospecto: { id: pRef.id, ...data }, deOtro };
   });

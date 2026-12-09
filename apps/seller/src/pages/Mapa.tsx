@@ -12,21 +12,36 @@ import { evaluarZona, useZonasRestringidas } from '../zonas';
 import { AvisoZona } from '../components/AvisoZona';
 
 // Mapa para ubicarse en la calle: sus negocios pendientes y los de su
-// territorio alrededor de lo que está viendo. Un territorio puede tener
-// miles, así que no se bajan todos: al dejar de mover el mapa se piden los
-// del área a la vista (hasta 8 km) y se pintan en una sola capa de canvas
-// que los agrupa cuando están amontonados (tocar un grupo acerca el mapa).
+// territorio. Un territorio puede tener miles, así que no se bajan todos:
+// - Alejado, se ve el territorio completo con un resumen por zonas de ~1 km
+//   (burbujas con cuántos hay; tocar una acerca el mapa).
+// - Cerca, al dejar de mover el mapa se piden los negocios de un área un poco
+//   más grande que la vista y se van juntando con los que ya se bajaron: al
+//   arrastrar no desaparecen ni se ve el borde de lo cargado. Lo que ya se
+//   cubrió hace poco no se vuelve a pedir.
+// Todo se pinta en una sola capa de canvas que los agrupa cuando están
+// amontonados.
 // Se carga solo al abrir esta pestaña: Google Maps es lo más pesado de la
 // app para una tablet de gama baja.
 
 const RADIO_MAX_M = 8000;
+// Con la vista más grande que esto (radio del centro a la esquina) se usa el
+// resumen por zonas en vez de cada negocio.
+const RADIO_DETALLE_M = 3500;
+// Se pide un poco más que lo que se ve, para poder arrastrar sin ver el borde.
+const HOLGURA_AREA = 1.6;
+// Un área ya bajada se vuelve a pedir pasado esto (otro vendedor pudo visitar).
+const VIGENCIA_AREA_MS = 5 * 60 * 1000;
+const MAX_EN_MEMORIA = 30000;
+
+interface AreaCubierta { lat: number; lng: number; radio: number; en: number }
 // Colores: suyos (pendientes), del territorio, agendados para otro día.
 const COLORES = ['#e07a26', '#1d8f5a', '#9aa39c'];
 const SUYO = 0;
 const TERRITORIO = 1;
 const OTRO_DIA = 2;
 
-interface PuntoMapa { lat: number; lng: number; tipo: number; prospecto?: Prospecto; leadId?: string }
+interface PuntoMapa { lat: number; lng: number; tipo: number; peso?: number; prospecto?: Prospecto; leadId?: string }
 
 export function Mapa() {
   const { vendedor } = useSession();
@@ -34,8 +49,13 @@ export function Mapa() {
   const navigate = useNavigate();
   const cambios = useCambiosDeRuta();
   const [lista, setLista] = useState<Prospecto[]>(() => (vendedor ? rutaEnCache(vendedor.id) ?? [] : []));
-  const [area, setArea] = useState<{ puntos: [number, number][]; ids: string[] } | null>(null);
-  const [lejos, setLejos] = useState(false);
+  // Negocios del territorio ya bajados (id → [lat, lng]) y las áreas que cubren.
+  const delTerritorio = useRef(new Map<string, [number, number]>());
+  const cubiertas = useRef<AreaCubierta[]>([]);
+  const [versionArea, setVersionArea] = useState(0);
+  const [sinTerritorio, setSinTerritorio] = useState(false);
+  const [resumen, setResumen] = useState<{ celdas: [number, number, number][]; total: number; en: number } | null>(null);
+  const [alejado, setAlejado] = useState(false);
   const [cargandoArea, setCargandoArea] = useState(false);
   const [seleccion, setSeleccion] = useState<Parada | null>(null);
   const [error, setError] = useState('');
@@ -64,12 +84,14 @@ export function Mapa() {
     const despues: PuntoMapa[] = r.agendados.filter((p) => p.lat != null && p.lng != null)
       .map((p) => ({ lat: p.lat!, lng: p.lng!, tipo: OTRO_DIA, prospecto: p }));
     const visitados = leadsVisitadosLocal(vendedor.id);
-    const territorio: PuntoMapa[] = area
-      ? area.ids.map((id, i) => ({ lat: area.puntos[i][0], lng: area.puntos[i][1], tipo: TERRITORIO, leadId: id })).filter((p) => !visitados.has(`lead:${p.leadId}`))
+    const territorio: PuntoMapa[] = alejado && resumen
+      ? resumen.celdas.map(([lat, lng, n]) => ({ lat, lng, tipo: TERRITORIO, peso: n }))
+      : versionArea > 0
+      ? [...delTerritorio.current].filter(([id]) => !visitados.has(`lead:${id}`)).map(([id, [lat, lng]]) => ({ lat, lng, tipo: TERRITORIO, leadId: id }))
       : leadsEnCopia(vendedor.id).map((p) => ({ lat: p.lat!, lng: p.lng!, tipo: TERRITORIO, prospecto: p }));
     // Los suyos encima (se dibujan al final).
     return [...despues, ...territorio, ...suyos];
-  }, [vendedor, lista, area, cambios]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [vendedor, lista, versionArea, resumen, alejado, cambios]); // eslint-disable-line react-hooks/exhaustive-deps
   const puntosRef = useRef(puntos);
   puntosRef.current = puntos;
 
@@ -77,7 +99,7 @@ export function Mapa() {
   // (es un toque, no hace falta tener los miles con todo su detalle).
   const tocar = async (i: number) => {
     const p = puntosRef.current[i];
-    if (!p || !vendedor) return;
+    if (!p || !vendedor || (p.peso ?? 1) !== 1) return;
     capa.current?.setSeleccion(i);
     if (p.prospecto) { setSeleccion(conDistancia(p.prospecto, posicion)); return; }
     try {
@@ -109,7 +131,7 @@ export function Mapa() {
         mapa.current = m;
         centrado.current = !!posicion;
         capa.current = crearCapaPuntos(m, { colores: COLORES, radio: 8, agruparDesde: 400, onClic: (i) => tocarRef.current(i) });
-        m.addListener('idle', () => cargarArea());
+        m.addListener('idle', () => alMover());
         setListo(true);
       })
       .catch(() => !cancelado && setError('No se pudo cargar el mapa. Revisa tu señal; mientras tanto usa la lista "Cerca de ti".'));
@@ -117,20 +139,54 @@ export function Mapa() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Al dejar de mover el mapa: los negocios del territorio del área a la vista.
+  // Al dejar de mover el mapa: alejado, el resumen por zonas (si no se pidió
+  // hace poco); cerca, los negocios alrededor de lo que se ve.
+  const pidiendoResumen = useRef(false);
+  const alMover = () => {
+    const b = mapa.current?.getBounds();
+    if (!b || !vendedor) return;
+    const centro = b.getCenter().toJSON();
+    const radioVista = distanciaAprox(centro, b.getNorthEast().toJSON());
+    const lejos = radioVista > RADIO_DETALLE_M;
+    setAlejado(lejos);
+    if (!lejos) cargarArea(centro, radioVista);
+    // El resumen también da el total del territorio (leyenda): se pide aunque esté cerca.
+    if (pidiendoResumen.current || (resumenRef.current && Date.now() - resumenRef.current.en < VIGENCIA_AREA_MS)) return;
+    pidiendoResumen.current = true;
+    api.leadsResumen(vendedor.id)
+      .then((r) => { setSinTerritorio(r.sinTerritorio); setResumen({ celdas: r.celdas, total: r.total, en: Date.now() }); })
+      .catch(() => {})
+      .finally(() => { pidiendoResumen.current = false; });
+  };
+  const resumenRef = useRef(resumen);
+  resumenRef.current = resumen;
+
+  // Los negocios del territorio alrededor de lo que se ve, si esa área no se
+  // bajó hace poco.
   const pedidoArea = useRef(0);
-  const cargarArea = () => {
-    const m = mapa.current;
-    const b = m?.getBounds();
-    if (!m || !b || !vendedor) return;
-    const centro = b.getCenter();
-    const esquina = b.getNorthEast();
-    const radio = distanciaAprox(centro.toJSON(), esquina.toJSON());
-    setLejos(radio > RADIO_MAX_M);
+  const cargarArea = (centro: { lat: number; lng: number }, radioVista: number) => {
+    if (!vendedor) return;
+    const ahora = Date.now();
+    cubiertas.current = cubiertas.current.filter((c) => ahora - c.en < VIGENCIA_AREA_MS);
+    if (cubiertas.current.some((c) => distanciaAprox(c, centro) + Math.min(radioVista, RADIO_MAX_M) <= c.radio)) return;
+    const radio = Math.min(RADIO_MAX_M, Math.max(1000, radioVista * HOLGURA_AREA));
     const n = ++pedidoArea.current;
     setCargandoArea(true);
-    api.leadsArea(vendedor.id, centro.toJSON(), Math.min(radio, RADIO_MAX_M))
-      .then((r) => { if (n === pedidoArea.current) setArea(r); })
+    api.leadsArea(vendedor.id, centro, radio)
+      .then((r) => {
+        setSinTerritorio(!!r.sinTerritorio);
+        const cubierto = r.radioM ?? (r.recortado ? 0 : radio);
+        const cache = delTerritorio.current;
+        if (cache.size + r.ids.length > MAX_EN_MEMORIA) { cache.clear(); cubiertas.current = []; }
+        // Lo que estaba dentro del área y ya no vino: otro lo visitó o salió del territorio.
+        const llegaron = new Set(r.ids);
+        for (const [id, [lat, lng]] of cache) {
+          if (!llegaron.has(id) && distanciaAprox(centro, { lat, lng }) <= cubierto) cache.delete(id);
+        }
+        r.ids.forEach((id, i) => cache.set(id, r.puntos[i]));
+        if (cubierto > 0) cubiertas.current = [...cubiertas.current.slice(-30), { ...centro, radio: cubierto, en: Date.now() }];
+        setVersionArea((v) => v + 1);
+      })
       .catch(() => {})
       .finally(() => { if (n === pedidoArea.current) setCargandoArea(false); });
   };
@@ -169,7 +225,7 @@ export function Mapa() {
     if (mapa.current && posicion) { mapa.current.panTo(posicion); mapa.current.setZoom(16); }
   };
 
-  const enTerritorio = area?.ids.length ?? 0;
+  const enTerritorio = resumen?.total ?? 0;
 
   return (
     <div style={{ position: 'relative', height: '100%', minHeight: 400 }}>
@@ -189,10 +245,10 @@ export function Mapa() {
         )}
       </div>
 
-      {(lejos || error) && (
+      {(error || sinTerritorio) && (
         <div style={{ position: 'absolute', top: 70, left: 14, right: 14, display: 'flex', justifyContent: 'center', pointerEvents: 'none' }}>
           <span style={{ background: '#163d2a', color: '#fff', borderRadius: 12, padding: '9px 14px', fontSize: 14, fontWeight: 700, boxShadow: '0 4px 12px rgba(0,0,0,.2)' }}>
-            {error || 'Acerca el mapa para ver todos los negocios del territorio de esta zona'}
+            {error || 'No tienes un territorio activo: aquí solo salen tus negocios. Avísale a tu líder.'}
           </span>
         </div>
       )}

@@ -307,20 +307,6 @@
           "order": "ASCENDING"
         }
       ]
-    },
-    {
-      "collectionGroup": "territorios",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "vendedorIds",
-          "arrayConfig": "CONTAINS"
-        },
-        {
-          "fieldPath": "activo",
-          "order": "ASCENDING"
-        }
-      ]
     }
   ],
   "fieldOverrides": []

@@ -4,11 +4,15 @@ import { db } from '../db.js';
 import { chunkArray } from '../firestore-helpers.js';
 import { puedeActuarComoVendedor, vendedorAjeno } from '../auth.js';
 import { dentroDeAlguna, poligonosDeVendedor } from '../zonasRestringidas.js';
-import { COL_LEADS, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.js';
+import { COL_LEADS, centroCelda, resumenDe, territoriosDeVendedor, type LeadDoc } from '../leads/modelo.js';
 
 // Prospectos de los territorios de un vendedor, para la app:
 //   GET /cerca?vendedorId&lat&lng&limite  → los disponibles más cercanos a él
 //   GET /area?vendedorId&lat&lng&radio    → puntos alrededor (para el mapa)
+//   GET /resumen?vendedorId               → cuántos hay por celda de ~1 km
+//                                           (mapa alejado: todo el territorio
+//                                           sin bajar miles de negocios)
+// Las tres dicen `sinTerritorio` si no tiene ningún territorio activo.
 // Nunca se lee la lista completa: se consulta por geohash (celdas alrededor
 // del punto) y se amplía el radio solo si cerca no hay suficientes.
 export const leadsRouter = Router();
@@ -83,10 +87,35 @@ leadsRouter.get('/area', async (req, res) => {
   const ctx = await contexto(req, res);
   if (!ctx) return;
   const radioM = Math.min(RADIO_AREA_MAX, Math.max(200, Math.round(num(req.query.radio)) || 2000));
-  if (!ctx.territorios.length) return res.json({ puntos: [], ids: [], recortado: false });
+  if (!ctx.territorios.length) return res.json({ puntos: [], ids: [], recortado: false, radioM, sinTerritorio: true });
   const items = await disponiblesEnRadio(ctx.territorios, ctx.centro, radioM, ctx.fuera);
   const visibles = items.slice(0, MAX_PUNTOS_AREA);
-  res.json({ puntos: visibles.map((i) => [i.lat, i.lng]), ids: visibles.map((i) => i.id), recortado: items.length > visibles.length });
+  const recortado = items.length > visibles.length;
+  // Hasta dónde está completo: si se recortó, hasta el último que cupo (van
+  // del más cercano al más lejano). La app no vuelve a pedir lo que ya cubrió.
+  const cubierto = recortado ? visibles[visibles.length - 1].distanciaM : radioM;
+  res.json({ puntos: visibles.map((i) => [i.lat, i.lng]), ids: visibles.map((i) => i.id), recortado, radioM: cubierto, sinTerritorio: false });
+});
+
+// Disponibles por celda de todos sus territorios: [lat, lng, cuántos] del
+// centro de cada celda.
+leadsRouter.get('/resumen', async (req, res) => {
+  const vendedorId = typeof req.query.vendedorId === 'string' ? req.query.vendedorId : '';
+  if (!vendedorId || !(await puedeActuarComoVendedor(req.user!.email, vendedorId))) return vendedorAjeno(res);
+  const territorios = await territoriosDeVendedor(vendedorId);
+  if (!territorios.length) return res.json({ celdas: [], total: 0, sinTerritorio: true });
+  const porCelda = new Map<string, number>();
+  for (const r of await Promise.all(territorios.map(resumenDe))) {
+    for (const [k, n] of Object.entries(r)) if (n > 0) porCelda.set(k, (porCelda.get(k) ?? 0) + n);
+  }
+  const celdas: [number, number, number][] = [];
+  let total = 0;
+  for (const [k, n] of porCelda) {
+    const c = centroCelda(k.slice(2));
+    celdas.push([Math.round(c.lat * 1e5) / 1e5, Math.round(c.lng * 1e5) / 1e5, n]);
+    total += n;
+  }
+  res.json({ celdas, total, sinTerritorio: false });
 });
 
 // Un prospecto de sus territorios (al tocarlo en el mapa).

@@ -164,7 +164,9 @@ export const api = {
   leadsCerca: (vendedorId: string, p: { lat: number; lng: number }, limite: number) =>
     req<RespuestaCerca>(`/leads/cerca?${new URLSearchParams({ vendedorId, lat: String(p.lat), lng: String(p.lng), limite: String(limite) })}`),
   leadsArea: (vendedorId: string, p: { lat: number; lng: number }, radio: number) =>
-    req<{ puntos: [number, number][]; ids: string[]; recortado: boolean }>(`/leads/area?${new URLSearchParams({ vendedorId, lat: String(p.lat), lng: String(p.lng), radio: String(Math.round(radio)) })}`),
+    req<{ puntos: [number, number][]; ids: string[]; recortado: boolean; radioM?: number; sinTerritorio?: boolean }>(`/leads/area?${new URLSearchParams({ vendedorId, lat: String(p.lat), lng: String(p.lng), radio: String(Math.round(radio)) })}`),
+  leadsResumen: (vendedorId: string) =>
+    req<{ celdas: [number, number, number][]; total: number; sinTerritorio: boolean }>(`/leads/resumen?vendedorId=${encodeURIComponent(vendedorId)}`),
   lead: (vendedorId: string, leadId: string) =>
     req<Omit<LeadCercano, 'distanciaM'> & { estado: 'disponible' | 'visitado' }>(`/leads/${encodeURIComponent(leadId)}?vendedorId=${encodeURIComponent(vendedorId)}`),
   antecedentes: (vendedorId: string, prospectoIds: string[]) =>

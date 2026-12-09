@@ -55,7 +55,7 @@ seguimientoRouter.get('/', async (req, res) => {
       db.collection('ubicaciones').where('vendedorId', '==', v.id).orderBy('createdAt', 'desc').limit(1).get(),
       db.collection('visitas').where('vendedorId', '==', v.id).where('createdAt', '>=', inicioHoy)
         .select('nombreNegocio', 'resultado', 'createdAt', 'esNegocioNuevo', 'propio', 'prospectoId').get(),
-      db.collection(COL_TERRITORIOS).where('vendedorIds', 'array-contains', v.id).where('activo', '==', true).select('nombre').get(),
+      db.collection(COL_TERRITORIOS).where('vendedorIds', 'array-contains', v.id).select('nombre', 'activo').get(),
     ]);
     const ubicacion = ubicacionSnap.docs[0]?.data() as UbicacionDoc | undefined;
     const visitas = visitasSnap.docs.map((d) => d.data() as VisitaDoc).sort((a, b) => a.createdAt.toMillis() - b.createdAt.toMillis());
@@ -64,7 +64,7 @@ seguimientoRouter.get('/', async (req, res) => {
     const actividadHoy = visitas.length > 0 || senal >= inicioHoy.toMillis();
     const trabajaHoy = diasDeTrabajo(v).includes(diaSemana(hoy));
     const metas = metasDe(v);
-    const territorios = territoriosSnap.docs.map((d) => (d.data() as { nombre: string }).nombre).sort();
+    const territorios = territoriosSnap.docs.filter((d) => d.get('activo') === true).map((d) => (d.data() as { nombre: string }).nombre).sort();
     return {
       id: v.id, nombre: v.nombre, iniciales: v.iniciales, color: v.color,
       producto: productos.get(v.productoId) ?? '—', zona: territorios.length ? territorios[0] + (territorios.length > 1 ? ` +${territorios.length - 1}` : '') : v.zona || v.ciudad || null,
