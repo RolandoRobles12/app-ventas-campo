@@ -1,14 +1,14 @@
 import { useNavigate } from 'react-router-dom';
 import type { Parada } from '../ruta';
-import { horaCita, textoDistancia, textoHora } from '../ruta';
+import { horaCita, textoDistanciaCaminando, textoHora } from '../ruta';
 import { etiquetaDia, fechaLocal } from '../fechas';
-import { IconCheck, IconSiguiente } from '../icons';
+import { IconCheck, IconGiro, IconSiguiente } from '../icons';
 
 // Un negocio de su lista (suyo o de su territorio). Toda la fila es el botón (objetivo táctil grande):
 // abre el registro de visita de ese negocio.
 export function ParadaFila({ parada, numero, hecha = false }: { parada: Parada; numero?: number; hecha?: boolean }) {
   const navigate = useNavigate();
-  const distancia = textoDistancia(parada.distanciaM);
+  const distancia = textoDistanciaCaminando(parada.distanciaM);
   const hora = hecha ? null : horaCita(parada);
   return (
     <button
@@ -30,7 +30,7 @@ export function ParadaFila({ parada, numero, hecha = false }: { parada: Parada; 
         {hecha ? <IconCheck size={22} stroke={3} /> : hora ? (
           // La cita muestra su hora en lugar del número de parada.
           <>{textoHora(hora).split(' ')[0]}<span style={{ fontSize: 11 }}>{textoHora(hora).split(' ')[1]}</span></>
-        ) : numero ?? '•'}
+        ) : numero ?? <IconGiro giro={parada.giro} size={22} />}
       </span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="ellipsis" style={{ display: 'block', fontSize: 17, fontWeight: 800, color: 'var(--ink-900)', textDecoration: hecha ? 'line-through' : 'none' }}>{parada.nombre}</span>

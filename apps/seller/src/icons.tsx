@@ -37,3 +37,25 @@ export const IconFuego = ({ size = 18, color = 'currentColor' }: P) => (
 );
 export const IconSalir = (p: P) => <Svg {...p}><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></Svg>;
 export const IconAlerta = (p: P) => <Svg {...p}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><line x1="12" y1="7" x2="12" y2="11" /><line x1="12" y1="14" x2="12.01" y2="14" /></Svg>;
+
+// Un ícono por giro del DENUE (y de los negocios nuevos): en la lista se
+// distingue de un vistazo qué es cada negocio.
+const IconCarrito = (p: P) => <Svg {...p}><circle cx="9" cy="20" r="1.4" /><circle cx="17" cy="20" r="1.4" /><path d="M3 4h2l2.4 11h10.2l2-8H6.3" /></Svg>;
+const IconMartillo = (p: P) => <Svg {...p}><path d="M14 5l5 5" /><path d="M12.5 3.5l3-1 6 6-1 3-2-2-2 2-6-6 2-2z" /><path d="M11.5 9.5L3 18l3 3 8.5-8.5" /></Svg>;
+const IconLapiz = (p: P) => <Svg {...p}><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4z" /><path d="M14.5 5.5l3 3" /></Svg>;
+const IconCubiertos = (p: P) => <Svg {...p}><path d="M6 3v7a2 2 0 0 0 2 2v9" /><path d="M10 3v7a2 2 0 0 1-2 2" /><path d="M8 3v5" /><path d="M17 21V3c-2 1.5-3 4-3 7v3h3" /></Svg>;
+const IconLlave = (p: P) => <Svg {...p}><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-1.5 1.5-1.4-1.4-7.6 7.6a2.1 2.1 0 0 1-3-3l7.6-7.6-1.4-1.4L15.2 7z" /><path d="M14.7 6.3L17 4a4 4 0 0 1 3 3l-2.3 2.3" /></Svg>;
+const IconTijeras = (p: P) => <Svg {...p}><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><line x1="20" y1="4" x2="8.1" y2="15.9" /><line x1="14.5" y1="14.5" x2="20" y2="20" /><line x1="8.1" y1="8.1" x2="12" y2="12" /></Svg>;
+const IconCruz = (p: P) => <Svg {...p}><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" /></Svg>;
+
+export function IconGiro({ giro, ...p }: P & { giro?: string | null }) {
+  const g = (giro ?? '').toLowerCase();
+  if (/abarrote|miscel|tienda|minisuper/.test(g)) return <IconCarrito {...p} />;
+  if (/ferreter|tlapaler/.test(g)) return <IconMartillo {...p} />;
+  if (/papeler/.test(g)) return <IconLapiz {...p} />;
+  if (/restaur|alimento|comida|cocina|fonda|taquer/.test(g)) return <IconCubiertos {...p} />;
+  if (/taller|mec[aá]nic|refacci/.test(g)) return <IconLlave {...p} />;
+  if (/est[eé]tic|belleza|sal[oó]n|barber/.test(g)) return <IconTijeras {...p} />;
+  if (/farmac/.test(g)) return <IconCruz {...p} />;
+  return <IconTienda {...p} />;
+}

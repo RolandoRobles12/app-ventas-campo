@@ -65,7 +65,10 @@ a { color: inherit; }
    parada a la izquierda y la lista a la derecha. */
 .hoy-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .hoy-grid > * { min-width: 0; }
+/* Solo con la tablet acostada (en una columna empujaría la lista hacia abajo). */
+.solo-acostada { display: none !important; }
 @media (min-width: 900px) {
+  .solo-acostada { display: block !important; }
   .hoy-grid { grid-template-columns: minmax(400px, 5fr) minmax(0, 7fr); align-items: start; }
   .hoy-col-fija { position: sticky; top: 0; }
 }
