@@ -3,12 +3,14 @@
 // unos cientos, así que aquí todo se pinta en un solo <canvas>:
 //
 // - Con pocos puntos a la vista se dibuja cada uno.
-// - Con muchos, se agrupan en una cuadrícula de pantalla: cada celda con
-//   más de uno es una burbuja con el número; tocarla acerca el mapa a ese
-//   grupo. Así una región grande se ve completa y se entiende dónde hay
-//   negocios, en vez de una mancha.
-// - El canvas mide lo que mide el mapa y se vuelve a pintar al mover o
-//   acercar (cuesta ~1 ms por cada 20 mil puntos).
+// - Con muchos, se agrupan: cada grupo es una burbuja con el número (más
+//   grande entre más negocios tiene) y un anillo con la parte de cada tipo
+//   (p. ej. cuántos ya se visitaron). Tocarla acerca el mapa a ese grupo.
+// - Los grupos se calculan una vez por nivel de zoom, en coordenadas del
+//   mundo y no de la pantalla: al arrastrar el mapa no cambian ni brincan, y
+//   ninguna burbuja se encima con otra.
+// - El canvas es más grande que el mapa (medio mapa de margen por lado): al
+//   alejar o arrastrar no se ve dónde termina antes de volver a pintar.
 //
 // El canvas no recibe el mouse (pointer-events: none): el clic y el cursor
 // salen de los eventos del mapa, así arrastrar el mapa sigue igual.
@@ -38,7 +40,14 @@ export interface CapaPuntos {
   quitar(): void;
 }
 
-const CELDA = 46;
+// Distancia (px) dentro de la que los puntos se juntan en un grupo.
+const DISTANCIA_GRUPO = 72;
+// Desde este zoom (calles) ya no se agrupa: se ve cada negocio.
+const ZOOM_SIN_GRUPOS = 17;
+// Margen del canvas alrededor del mapa, en fracción de su tamaño.
+const MARGEN = 0.5;
+// Tope de resolución: el canvas es 2× el mapa por lado y con más se vuelve pesado.
+const DPR_MAX = 1.5;
 const TOPE_LAT = 85.05112878;
 
 // Coordenadas "de mundo" de Web Mercator en [0, 1): con dos puntos de
@@ -49,7 +58,12 @@ const mundoY = (lat: number) => {
   return 0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI);
 };
 
+// Un grupo, en px del mundo al zoom con que se calculó.
+interface Grupo { x: number; y: number; r: number; indices: number[] }
+// Lo pintado, en px del mapa (para saber qué se tocó).
 interface Dibujado { x: number; y: number; r: number; indices: number[] }
+
+const radioGrupo = (n: number) => Math.min(27, 13 + Math.log10(n) * 4.2);
 
 export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): CapaPuntos {
   const radio = opciones.radio ?? 5;
@@ -60,6 +74,8 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
   let tipos = new Uint8Array(0);
   let seleccion: number | null = null;
   let dibujados: Dibujado[] = [];
+  let grupos: { escala: number; lista: Grupo[] } | null = null;
+  let zoomPintado: number | undefined;
   let pendiente = 0;
   let manita = false;
 
@@ -75,11 +91,83 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
   const capa = new Capa();
   capa.setMap(map);
 
+  // Agrupa todos los puntos a una escala: el primero sin grupo abre uno y se
+  // lleva a los que están a menos de DISTANCIA_GRUPO; luego se juntan las
+  // burbujas que aun así se tocarían. Con una rejilla, cuesta unos ms para
+  // decenas de miles de puntos.
+  function agrupar(escala: number): Grupo[] {
+    const n = wx.length;
+    const d = DISTANCIA_GRUPO;
+    const px = new Float64Array(n);
+    const py = new Float64Array(n);
+    const celdas = new Map<string, number[]>();
+    for (let i = 0; i < n; i++) {
+      px[i] = wx[i] * escala;
+      py[i] = wy[i] * escala;
+      const k = `${Math.floor(px[i] / d)},${Math.floor(py[i] / d)}`;
+      const l = celdas.get(k);
+      if (l) l.push(i); else celdas.set(k, [i]);
+    }
+    const asignado = new Uint8Array(n);
+    const lista: Grupo[] = [];
+    for (let i = 0; i < n; i++) {
+      if (asignado[i]) continue;
+      const cx = Math.floor(px[i] / d);
+      const cy = Math.floor(py[i] / d);
+      const indices: number[] = [];
+      let sx = 0; let sy = 0;
+      for (let a = -1; a <= 1; a++) {
+        for (let b = -1; b <= 1; b++) {
+          const l = celdas.get(`${cx + a},${cy + b}`);
+          if (!l) continue;
+          for (const j of l) {
+            if (asignado[j]) continue;
+            const dx = px[j] - px[i];
+            const dy = py[j] - py[i];
+            if (dx * dx + dy * dy > d * d) continue;
+            asignado[j] = 1;
+            indices.push(j);
+            sx += px[j]; sy += py[j];
+          }
+        }
+      }
+      lista.push({ x: sx / indices.length, y: sy / indices.length, r: radioGrupo(indices.length), indices });
+    }
+
+    // Los centros se mueven hacia sus puntos: junta los que quedaron encimados.
+    lista.sort((a, b) => b.indices.length - a.indices.length);
+    const vivos = new Array<boolean>(lista.length).fill(true);
+    const rejilla = new Map<string, number[]>();
+    const llave = (g: Grupo) => `${Math.floor(g.x / d)},${Math.floor(g.y / d)}`;
+    lista.forEach((g, i) => { const k = llave(g); const l = rejilla.get(k); if (l) l.push(i); else rejilla.set(k, [i]); });
+    for (let i = 0; i < lista.length; i++) {
+      if (!vivos[i]) continue;
+      const g = lista[i];
+      const cx = Math.floor(g.x / d);
+      const cy = Math.floor(g.y / d);
+      for (let a = -1; a <= 1; a++) {
+        for (let b = -1; b <= 1; b++) {
+          for (const j of rejilla.get(`${cx + a},${cy + b}`) ?? []) {
+            if (j === i || !vivos[j]) continue;
+            const h = lista[j];
+            if (Math.hypot(h.x - g.x, h.y - g.y) >= g.r + h.r + 3) continue;
+            // Se queda con la posición del más grande (está ordenado).
+            vivos[j] = false;
+            g.indices = g.indices.concat(h.indices);
+            g.r = radioGrupo(g.indices.length);
+          }
+        }
+      }
+    }
+    return lista.filter((_, i) => vivos[i]);
+  }
+
   function pintar() {
     const proj = capa.getProjection();
     const div = map.getDiv();
     const bounds = map.getBounds();
     if (!proj || !bounds) return;
+    zoomPintado = map.getZoom();
     const ancho = div.clientWidth;
     const alto = div.clientHeight;
     const ne = bounds.getNorthEast();
@@ -92,92 +180,109 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
     let x1 = mundoX(ne.lng());
     if (x1 <= x0) x1 += 1;
     const escala = (pNE.x - pSW.x) / (x1 - x0);
-    const origenX = x0;
-    const origenY = mundoY(ne.lat());
-    // El canvas cubre lo que se ve, con su esquina en la del mapa.
-    const dpr = window.devicePixelRatio || 1;
-    canvas.style.left = `${pSW.x}px`;
-    canvas.style.top = `${pNE.y}px`;
-    canvas.style.width = `${ancho}px`;
-    canvas.style.height = `${alto}px`;
-    if (canvas.width !== Math.round(ancho * dpr) || canvas.height !== Math.round(alto * dpr)) {
-      canvas.width = Math.round(ancho * dpr);
-      canvas.height = Math.round(alto * dpr);
+    const origenX = x0 * escala;
+    const origenY = mundoY(ne.lat()) * escala;
+
+    // El canvas cubre el mapa y medio mapa más por cada lado.
+    const mx = Math.round(ancho * MARGEN);
+    const my = Math.round(alto * MARGEN);
+    const cw = ancho + mx * 2;
+    const ch = alto + my * 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, DPR_MAX);
+    canvas.style.left = `${pSW.x - mx}px`;
+    canvas.style.top = `${pNE.y - my}px`;
+    canvas.style.width = `${cw}px`;
+    canvas.style.height = `${ch}px`;
+    if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+      canvas.width = Math.round(cw * dpr);
+      canvas.height = Math.round(ch * dpr);
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, ancho, alto);
+    ctx.clearRect(0, 0, cw, ch);
+    // A partir de aquí se dibuja en px del mapa (0,0 = su esquina).
+    ctx.translate(mx, my);
 
-    // Puntos a la vista (con un margen para que no se corten en el borde).
-    const m = radio * 2;
-    const visibles: number[] = [];
-    const xs = new Float32Array(wx.length);
-    const ys = new Float32Array(wx.length);
-    for (let i = 0; i < wx.length; i++) {
-      let dx = wx[i] - origenX;
-      if (dx < -0.5) dx += 1;
-      const x = dx * escala;
-      const y = (wy[i] - origenY) * escala;
-      if (x < -m || y < -m || x > ancho + m || y > alto + m) continue;
-      xs[i] = x; ys[i] = y;
-      visibles.push(i);
-    }
+    const dentro = (x: number, y: number, r: number) => x >= -mx - r && y >= -my - r && x <= ancho + mx + r && y <= alto + my + r;
+    const visible = (x: number, y: number) => x >= 0 && y >= 0 && x <= ancho && y <= alto;
+
+    // ¿Cuántos se ven? Con pocos (o muy cerca) se dibuja cada uno.
+    let aLaVista = 0;
+    for (let i = 0; i < wx.length; i++) if (visible(wx[i] * escala - origenX, wy[i] * escala - origenY)) aLaVista++;
+    const agrupados = aLaVista > agruparDesde && (map.getZoom() ?? 0) < ZOOM_SIN_GRUPOS;
 
     dibujados = [];
-    if (visibles.length > agruparDesde) {
-      const celdas = new Map<number, number[]>();
-      for (const i of visibles) {
-        const k = Math.floor(ys[i] / CELDA) * 100000 + Math.floor(xs[i] / CELDA);
-        const l = celdas.get(k);
-        if (l) l.push(i); else celdas.set(k, [i]);
-      }
-      for (const indices of celdas.values()) {
-        if (indices.length === 1) {
-          const i = indices[0];
-          dibujados.push({ x: xs[i], y: ys[i], r: radio, indices });
-          continue;
-        }
-        let sx = 0; let sy = 0;
-        for (const i of indices) { sx += xs[i]; sy += ys[i]; }
-        const r = Math.min(CELDA / 2 - 2, 11 + Math.log10(indices.length) * 6);
-        dibujados.push({ x: sx / indices.length, y: sy / indices.length, r, indices });
+    if (agrupados) {
+      if (!grupos || Math.abs(grupos.escala - escala) / escala > 1e-6) grupos = { escala, lista: agrupar(escala) };
+      for (const g of grupos.lista) {
+        const x = g.x - origenX;
+        const y = g.y - origenY;
+        if (!dentro(x, y, g.r + 6)) continue;
+        if (g.indices.length === 1) dibujados.push({ x, y, r: radio, indices: g.indices });
+        else dibujados.push({ x, y, r: g.r, indices: g.indices });
       }
     } else {
-      for (const i of visibles) dibujados.push({ x: xs[i], y: ys[i], r: radio, indices: [i] });
+      for (let i = 0; i < wx.length; i++) {
+        const x = wx[i] * escala - origenX;
+        const y = wy[i] * escala - origenY;
+        if (dentro(x, y, radio)) dibujados.push({ x, y, r: radio, indices: [i] });
+      }
     }
 
+    // Primero los puntos sueltos y luego las burbujas (encima).
     ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#fff';
+    for (const d of dibujados) {
+      if (d.indices.length !== 1) continue;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      ctx.fillStyle = opciones.colores[tipos[d.indices[0]]] ?? opciones.colores[0];
+      ctx.fill();
+      ctx.stroke();
+    }
+
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const d of dibujados) {
-      if (d.indices.length === 1) {
-        ctx.beginPath();
-        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-        ctx.fillStyle = opciones.colores[tipos[d.indices[0]]] ?? opciones.colores[0];
-        ctx.fill();
-        ctx.strokeStyle = '#fff';
-        ctx.stroke();
-        continue;
-      }
-      // Burbuja: color del tipo que más hay; borde del segundo si lo hay.
+      if (d.indices.length === 1) continue;
       const cuenta = new Array<number>(opciones.colores.length).fill(0);
-      for (const i of d.indices) cuenta[tipos[i]]++;
-      const orden = cuenta.map((n, t) => [n, t]).sort((a, b) => b[0] - a[0]);
+      for (const i of d.indices) cuenta[tipos[i]] = (cuenta[tipos[i]] ?? 0) + 1;
+      const principal = cuenta.indexOf(Math.max(...cuenta));
+      const color = opciones.colores[principal] ?? opciones.colores[0];
+
+      // Halo suave y anillo con la parte de cada tipo.
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r + 6, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,255,255,.55)';
+      ctx.fill();
+      let inicio = -Math.PI / 2;
+      ctx.lineWidth = 4;
+      cuenta.forEach((c, t) => {
+        if (!c) return;
+        const fin = inicio + (c / d.indices.length) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r + 3.5, inicio, fin);
+        ctx.strokeStyle = opciones.colores[t] ?? color;
+        ctx.globalAlpha = 0.5;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        inicio = fin;
+      });
+
       ctx.beginPath();
       ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-      ctx.globalAlpha = 0.9;
-      ctx.fillStyle = opciones.colores[orden[0][1]];
+      ctx.fillStyle = color;
       ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = orden[1] && orden[1][0] > 0 ? opciones.colores[orden[1][1]] : '#fff';
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#fff';
       ctx.stroke();
-      ctx.lineWidth = 1.5;
-      ctx.fillStyle = '#fff';
-      ctx.font = `700 ${d.indices.length >= 1000 ? 10 : 11}px system-ui, sans-serif`;
+
       const n = d.indices.length;
-      ctx.fillText(n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n), d.x, d.y + 0.5);
+      const texto = n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1).replace('.0', '')}k` : String(n);
+      ctx.fillStyle = '#fff';
+      ctx.font = `700 ${texto.length >= 4 ? 11.5 : 12.5}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.fillText(texto, d.x, d.y + 0.5);
     }
 
     if (seleccion != null && seleccion < wx.length) {
@@ -217,7 +322,10 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
   }
 
   const escuchas = [
-    map.addListener('bounds_changed', programar),
+    // Al arrastrar se vuelve a pintar; durante la animación del zoom no
+    // (Google escala el canvas junto con el mapa): se pinta al terminar.
+    map.addListener('bounds_changed', () => { if (map.getZoom() === zoomPintado) programar(); }),
+    map.addListener('idle', programar),
     map.addListener('click', (ev: google.maps.MapMouseEvent) => {
       const d = tocado(ev);
       if (!d) return;
@@ -250,6 +358,7 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
       tipos = new Uint8Array(puntos.length);
       puntos.forEach((p, i) => { wx[i] = mundoX(p.lng); wy[i] = mundoY(p.lat); tipos[i] = p.tipo ?? 0; });
       if (seleccion != null && seleccion >= puntos.length) seleccion = null;
+      grupos = null;
       programar();
     },
     setSeleccion(i) { seleccion = i; programar(); },
