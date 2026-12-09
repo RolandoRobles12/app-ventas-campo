@@ -136,7 +136,7 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
 
     // Los centros se mueven hacia sus puntos: junta los que quedaron encimados.
     lista.sort((a, b) => b.indices.length - a.indices.length);
-    const vivos = new Array<boolean>(lista.length).fill(true);
+    const vivos = Array.from({ length: lista.length }, () => true);
     const rejilla = new Map<string, number[]>();
     const llave = (g: Grupo) => `${Math.floor(g.x / d)},${Math.floor(g.y / d)}`;
     lista.forEach((g, i) => { const k = llave(g); const l = rejilla.get(k); if (l) l.push(i); else rejilla.set(k, [i]); });
@@ -246,7 +246,7 @@ export function crearCapaPuntos(map: google.maps.Map, opciones: OpcionesCapa): C
     ctx.textBaseline = 'middle';
     for (const d of dibujados) {
       if (d.indices.length === 1) continue;
-      const cuenta = new Array<number>(opciones.colores.length).fill(0);
+      const cuenta = Array.from({ length: opciones.colores.length }, () => 0);
       for (const i of d.indices) cuenta[tipos[i]] = (cuenta[tipos[i]] ?? 0) + 1;
       const principal = cuenta.indexOf(Math.max(...cuenta));
       const color = opciones.colores[principal] ?? opciones.colores[0];
