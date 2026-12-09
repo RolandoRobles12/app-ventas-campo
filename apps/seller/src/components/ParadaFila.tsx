@@ -5,7 +5,7 @@ import { etiquetaDia, fechaLocal } from '../fechas';
 import { IconCheck, IconGiro, IconSiguiente } from '../icons';
 
 // Un negocio de su lista (suyo o de su territorio). Toda la fila es el botón (objetivo táctil grande):
-// abre el registro de visita de ese negocio.
+// abre el registro de visita de ese negocio. `numero`: el que tiene en el mapa del inicio.
 export function ParadaFila({ parada, numero, hecha = false }: { parada: Parada; numero?: number; hecha?: boolean }) {
   const navigate = useNavigate();
   const distancia = textoDistanciaCaminando(parada.distanciaM);
@@ -21,6 +21,7 @@ export function ParadaFila({ parada, numero, hecha = false }: { parada: Parada; 
       style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', textAlign: 'left', opacity: hecha ? 0.75 : 1 }}
     >
       <span style={{
+        position: 'relative',
         flex: 'none', width: 46, height: 46, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: 17, fontWeight: 800,
         background: hecha || hora ? 'var(--aviva-green-100)' : parada.atrasada ? '#fde3df' : '#fff3e8',
@@ -30,7 +31,14 @@ export function ParadaFila({ parada, numero, hecha = false }: { parada: Parada; 
         {hecha ? <IconCheck size={22} stroke={3} /> : hora ? (
           // La cita muestra su hora en lugar del número de parada.
           <>{textoHora(hora).split(' ')[0]}<span style={{ fontSize: 11 }}>{textoHora(hora).split(' ')[1]}</span></>
-        ) : numero ?? <IconGiro giro={parada.giro} size={22} />}
+        ) : <IconGiro giro={parada.giro} size={22} />}
+        {/* El mismo número que tiene en el mapa. */}
+        {numero != null && !hecha && (
+          <span style={{
+            position: 'absolute', top: -7, left: -7, minWidth: 23, height: 23, borderRadius: 12, padding: '0 5px',
+            background: '#15703f', color: '#fff', fontSize: 12.5, fontWeight: 800, lineHeight: '19px', textAlign: 'center', border: '2px solid #fff',
+          }}>{numero}</span>
+        )}
       </span>
       <span style={{ flex: 1, minWidth: 0 }}>
         <span className="ellipsis" style={{ display: 'block', fontSize: 17, fontWeight: 800, color: 'var(--ink-900)', textDecoration: hecha ? 'line-through' : 'none' }}>{parada.nombre}</span>

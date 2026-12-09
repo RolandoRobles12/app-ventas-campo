@@ -40,6 +40,7 @@ const bienvenidaInicial = (v: Vendedor) => !v.onboardingVisto && !vistoEnEsteTel
 
 const PASOS: PasoRecorrido[] = [
   { objetivo: 'avance', titulo: 'Tu meta del día', texto: 'Aquí ves cuántas visitas llevas y cuántas te faltan. Tu líder fija dos metas: prospectos y negocios nuevos (una no cubre a la otra). Si cumples varios días seguidos, sumas a tu racha 🔥.' },
+  { objetivo: 'mapa-inicio', titulo: 'Tu mapa', texto: 'Tú eres el punto azul. Los números son los de tu lista (el 1 es el que te conviene visitar primero); los puntos verdes, negocios de tu territorio que nadie ha visitado. Toca cualquiera para ver cómo llegar o registrar su visita.' },
   { objetivo: 'avisos', titulo: 'Avisos de tus citas', texto: 'Actívalos y te recordamos tus citas a las 9 am, 1 hora y 30 minutos antes de cada una.' },
   { objetivo: 'sin-ligar', titulo: 'Solicitudes sin ligar', texto: 'Cuando marcas "Hizo solicitud" y la solicitud todavía no aparecía, aquí te la recordamos para que elijas cuál es. Si no hubo solicitud, corrige el resultado aquí mismo.' },
   { objetivo: 'sin-visita', titulo: 'Solicitudes sin visita', texto: 'Si hiciste una solicitud pero marcaste otro resultado en la visita, aquí te preguntamos de qué visita es para corregirla.' },
@@ -48,7 +49,7 @@ const PASOS: PasoRecorrido[] = [
   { objetivo: 'lista', titulo: 'Cerca de ti', texto: 'Los negocios de tu territorio y los tuyos, del más cercano al más lejano según dónde estás. Toca uno para registrar su visita. Si otro compañero visita uno antes, ya no te sale.' },
   { objetivo: 'nuevo', titulo: '¿Un negocio que no está en tu lista?', texto: 'Si visitas uno que no está en tu lista, regístralo aquí. Cuenta como negocio nuevo, salvo que ya fuera de alguien. Si te pide volver otro día, te sale en tu lista ese día.' },
   { objetivo: 'conexion', titulo: 'Funciona sin señal', texto: 'Si no hay internet, lo que registras se guarda en el teléfono y se envía solo. "Al día" significa que ya se envió todo.' },
-  { objetivo: 'nav-mapa', titulo: 'Mapa', texto: 'Ve todas tus paradas en el mapa para planear por dónde empezar. Las zonas en rojo son donde no puedes visitar negocios.' },
+  { objetivo: 'nav-mapa', titulo: 'Mapa', texto: 'El mismo mapa en pantalla completa, para recorrer todo tu territorio y planear por dónde empezar. Las zonas en rojo son donde no puedes visitar negocios.' },
   { objetivo: 'nav-historial', titulo: 'Historial', texto: 'Revisa lo que registraste y cómo vas en la semana.' },
   { objetivo: 'ayuda', titulo: '¿Algo falla? Avísanos', texto: 'Toca "Ayuda" para contarnos qué pasó o mandarnos una idea. Puedes escribir o grabar una nota de voz, aunque no tengas señal.' },
   { objetivo: 'cuenta', titulo: 'Tu cuenta', texto: 'Toca tus iniciales para volver a ver esta guía, practicar una visita o cerrar sesión.' },

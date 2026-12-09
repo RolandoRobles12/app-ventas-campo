@@ -63,14 +63,21 @@ a { color: inherit; }
 
 /* Hoy: una columna en vertical; en una tablet acostada, avance y siguiente
    parada a la izquierda y la lista a la derecha. */
-.hoy-grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
-.hoy-grid > * { min-width: 0; }
-/* Solo con la tablet acostada (en una columna empujaría la lista hacia abajo). */
-.solo-acostada { display: none !important; }
+/* Inicio: el mapa arriba (vertical) o a la izquierda (acostada), y el panel
+   con su lista. Acostada la pantalla no se desplaza: solo el panel. */
+.hoy { max-width: 1100px; margin: 0 auto; padding: 14px 14px 0; }
+.hoy-cuerpo { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.hoy-cuerpo > * { min-width: 0; }
+.hoy-mapa { position: relative; height: 44svh; min-height: 280px; border-radius: 20px; overflow: hidden; box-shadow: 0 1px 4px rgba(20, 60, 40, .14); }
+.hoy-panel { display: flex; flex-direction: column; gap: 16px; }
+.hoy-pie { position: sticky; bottom: 0; margin-top: auto; padding: 10px 0 14px; background: linear-gradient(rgba(238, 245, 240, 0), #eef5f0 30%); }
+.hoy-meta { order: 10; flex: 1 1 100%; }
 @media (min-width: 900px) {
-  .solo-acostada { display: block !important; }
-  .hoy-grid { grid-template-columns: minmax(400px, 5fr) minmax(0, 7fr); align-items: start; }
-  .hoy-col-fija { position: sticky; top: 0; }
+  .hoy { height: 100%; display: flex; flex-direction: column; }
+  .hoy-cuerpo { flex: 1; min-height: 0; grid-template-columns: minmax(0, 1.15fr) minmax(400px, 1fr); }
+  .hoy-mapa { height: auto; margin-bottom: 14px; }
+  .hoy-panel { overflow-y: auto; overscroll-behavior: contain; padding: 0 4px 0 2px; }
+  .hoy-meta { order: 0; flex: 0 1 auto; min-width: 280px; }
 }
 
 .resultados-grid { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; }

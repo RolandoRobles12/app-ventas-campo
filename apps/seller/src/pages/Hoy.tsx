@@ -6,11 +6,10 @@ import { useUbicacion } from '../ubicacion';
 import {
   listarVisitasPendientes, progresoConCache, progresoEnCache, prospectosConCache, rutaEnCache, useCambiosDeRuta,
 } from '../offline';
-import { agruparCerca, horaCita, siguienteParada, textoDistanciaCaminando, textoHora, type Parada, type Posicion } from '../ruta';
-import { GOOGLE_MAPS_API_KEY } from '@aviva/ui';
+import { agruparCerca, horaCita, siguienteParada, textoDistanciaCaminando, textoHora, type Parada } from '../ruta';
 import { useCercanos } from '../cerca';
 import { agruparLlamadas } from '../llamadas';
-import { etiquetaDia, fechaLarga, fechaLocal } from '../fechas';
+import { etiquetaDia, fechaLocal } from '../fechas';
 import { useRecorrido } from '../recorrido';
 import { actualizarZonas, evaluarZona, useZonasRestringidas } from '../zonas';
 import { AvisoZona } from '../components/AvisoZona';
@@ -18,14 +17,14 @@ import { useAvisos } from '../notificaciones';
 import { SelectorSolicitud } from '../components/SelectorSolicitud';
 import { api } from '../api';
 import { resultadoUI } from '../resultados';
-import { Pantalla } from '../components/AppShell';
+import { MapaTerritorio, MAX_NUMERADOS } from '../components/MapaTerritorio';
 import { ParadaFila } from '../components/ParadaFila';
 import { EstadoConexion } from '../components/EstadoConexion';
 import { HojaLlamada, VistaLlamadas } from '../components/Llamadas';
 import { QueMideLaApp } from '../components/QueMide';
 import { useOpinion } from '../opiniones';
 import { TarjetaCalificacion } from '../components/Opiniones';
-import { IconAbajo, IconCalendario, IconCamara, IconCheck, IconFuego, IconInfo, IconMapa, IconMas, IconNavegar, IconPin, IconRecargar, IconRuta, IconSalir, IconTelefono, IconTienda, IconAlerta } from '../icons';
+import { IconAbajo, IconCalendario, IconCamara, IconCheck, IconFuego, IconInfo, IconMas, IconNavegar, IconPin, IconRecargar, IconRuta, IconSalir, IconTelefono, IconTienda, IconAlerta } from '../icons';
 
 const RECARGA_AL_VOLVER_MS = 2 * 60 * 1000;
 
@@ -131,6 +130,7 @@ export function Hoy() {
   // Las que siguen en el teléfono cuentan de una vez (si alguna ya era de
   // alguien, se corrige al enviarse).
   const propiosHoy = (progresoHoy?.propiosHoy ?? 0) + pendientesNuevosHoy;
+  const prospectosHoy = (progresoHoy?.prospectosHoy ?? Math.max(0, (progresoHoy?.visitasHoy ?? 0) - (progresoHoy?.nuevosHoy ?? 0))) + (pendientesHoy - pendientesNuevosHoy);
   const enZona = evaluarZona(posicion, zonas);
   const siguiente: Parada | undefined = siguienteParada(ruta);
   const citasHoy = ruta.citasHoy.filter((p) => p !== siguiente);
@@ -142,29 +142,43 @@ export function Hoy() {
     ...horasPendientesHoy,
   ];
 
+  // Los de su lista que salen numerados en el mapa (los mismos números en la lista).
+  const numerados = [...(siguiente ? [siguiente] : []), ...citasHoy, ...restoCerca]
+    .filter((p) => p.lat != null && p.lng != null).slice(0, MAX_NUMERADOS);
+  const numeroDe = new Map(numerados.map((p, i) => [p.id, i + 1]));
+
   return (
-    <Pantalla ancho={1060}>
-      <header className="hoy-encabezado" style={{ display: 'flex', alignItems: 'center', marginBottom: 18 }}>
+    <div className="hoy">
+      <header className="hoy-encabezado" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', marginBottom: 14 }}>
         <button
           onClick={() => setMenu(true)}
           aria-label="Mi cuenta"
           data-tour="cuenta"
           className="tap"
-          style={{ width: 56, height: 56, borderRadius: '50%', background: vendedor.color, color: '#fff', fontWeight: 800, fontSize: 20, flex: 'none', position: 'relative' }}
+          style={{ width: 52, height: 52, borderRadius: '50%', background: vendedor.color, color: '#fff', fontWeight: 800, fontSize: 19, flex: 'none', position: 'relative' }}
         >
           {vendedor.iniciales}
           {/* Calificación del mes pendiente (a los 7 días de pedirla sin respuesta). */}
           {opinion.etapa >= 2 && <span aria-label="Tienes algo pendiente" style={{ position: 'absolute', top: 1, right: 1, width: 15, height: 15, borderRadius: '50%', background: '#e03a2e', border: '2.5px solid #eef5f0' }} />}
         </button>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h1 className="ellipsis" style={{ margin: 0, fontSize: 26, fontWeight: 800, color: 'var(--ink-900)', letterSpacing: '-.3px' }}>Hola, {primerNombre}</h1>
-          <div className="ellipsis" style={{ fontSize: 15, fontWeight: 600, color: '#6f7d75', marginTop: 2 }}>
-            {fechaLarga()}
+          <h1 className="ellipsis" style={{ margin: 0, fontSize: 24, fontWeight: 800, color: 'var(--ink-900)', letterSpacing: '-.3px' }}>
+            Hola, {primerNombre}
             {vendedor.prueba && (
-              <span title="Eres un vendedor de prueba: lo que registres no cuenta en los indicadores del equipo." style={{ marginLeft: 8, fontSize: 12.5, fontWeight: 800, color: '#7b1da3', background: '#f3e6f9', borderRadius: 10, padding: '2px 8px', verticalAlign: 'middle' }}>MODO PRUEBA</span>
+              <span title="Eres un vendedor de prueba: lo que registres no cuenta en los indicadores del equipo." style={{ marginLeft: 8, fontSize: 12.5, fontWeight: 800, color: '#7b1da3', background: '#f3e6f9', borderRadius: 10, padding: '2px 8px', verticalAlign: 'middle', letterSpacing: 0 }}>MODO PRUEBA</span>
             )}
-          </div>
+          </h1>
+          <RitmoDelDia
+            visitas={visitasHoy} horas={horasHoy}
+            faltanProspectos={Math.max(0, metaProspectos - prospectosHoy)} faltanNuevos={Math.max(0, metaNuevos - propiosHoy)}
+            conMetas={metaProspectos > 0 || metaNuevos > 0}
+          />
         </div>
+        <MetaDelDia
+          visitas={visitasHoy} racha={progreso?.racha ?? 0}
+          ruta={{ hechas: prospectosHoy, meta: metaProspectos }}
+          nuevos={{ hechas: propiosHoy, meta: metaNuevos }}
+        />
         <EstadoConexion />
         {/* Siempre a la mano: reportar algo que falla o mandar una idea. */}
         <button
@@ -186,29 +200,21 @@ export function Hoy() {
         </button>
       </header>
 
-      <div className="hoy-grid">
-        <div className="hoy-col-fija" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="hoy-cuerpo">
+        {/* El mapa es el centro del inicio: dónde está él, su lista numerada y
+            los negocios de su territorio alrededor. */}
+        <div className="hoy-mapa" data-tour="mapa-inicio">
+          <MapaTerritorio compacto numerados={numerados} onAmpliar={() => navigate('/mapa')} />
+        </div>
+
+        <div className="hoy-panel">
           {enZona && <AvisoZona estado={enZona.estado} mensaje={enZona.zona.mensaje} />}
           {opinion.etapa >= 2 && <TarjetaCalificacion />}
-          <Avance
-            visitas={visitasHoy} racha={progreso?.racha ?? 0}
-            ruta={{ hechas: (progresoHoy?.prospectosHoy ?? Math.max(0, (progresoHoy?.visitasHoy ?? 0) - (progresoHoy?.nuevosHoy ?? 0))) + (pendientesHoy - pendientesNuevosHoy), meta: metaProspectos }}
-            nuevos={{ hechas: propiosHoy, meta: metaNuevos }}
-            horas={horasHoy}
-          />
           {avisos.mostrarInvitacion && <InvitacionAvisos onActivar={avisos.activar} onPosponer={avisos.posponer} />}
           {!!progreso?.solicitudesSinLigar?.length && <SinLigar items={progreso.solicitudesSinLigar} onLigar={setLigando} />}
           {!!progreso?.solicitudesSinVisita?.length && <SinVisita items={progreso.solicitudesSinVisita} onElegir={setEligiendoVisita} />}
-          {siguiente ? <SiguienteParada parada={siguiente} /> : lista && (
-            <SinRutaHoy sinTerritorio={cercanos.sinTerritorio} sinUbicacion={!posicion} hayAgendados={ruta.agendados.length > 0} />
-          )}
-          <button data-tour="nuevo" className="btn btn-secondary tap" onClick={() => navigate('/visita/nueva')} style={{ width: '100%' }}>
-            <IconMas size={22} stroke={2.6} /> Registrar negocio nuevo
-          </button>
-        </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
-          <div ref={pestanas} data-tour="vistas" role="tablist" style={{ display: 'flex', gap: 6, background: '#dde9e1', borderRadius: 18, padding: 5 }}>
+          <div ref={pestanas} data-tour="vistas" role="tablist" style={{ display: 'flex', gap: 6, background: '#dde9e1', borderRadius: 18, padding: 5, scrollMarginTop: 8 }}>
             <BotonVista activa={vista === 'ruta'} onClick={() => cambiarVista('ruta')}><IconPin size={20} /> Cerca de ti</BotonVista>
             <BotonVista activa={vista === 'llamar'} onClick={() => cambiarVista('llamar')}>
               <IconTelefono size={19} /> Llamar
@@ -223,10 +229,13 @@ export function Hoy() {
           )}
 
           {vista === 'ruta' && <>
-          {siguiente && posicion && <MiniMapa posicion={posicion} siguiente={siguiente} otros={[...citasHoy, ...restoCerca].slice(0, 6)} />}
+          {siguiente ? <SiguienteParada parada={siguiente} numero={numeroDe.get(siguiente.id)} /> : lista && (
+            <SinRutaHoy sinTerritorio={cercanos.sinTerritorio} sinUbicacion={!posicion} hayAgendados={ruta.agendados.length > 0} />
+          )}
+
           {citasHoy.length > 0 && (
             <Seccion titulo={`Tus citas de hoy · ${citasHoy.length}`} nota="Por hora" tour="lista">
-              {citasHoy.map((p) => <ParadaFila key={p.id} parada={p} />)}
+              {citasHoy.map((p) => <ParadaFila key={p.id} parada={p} numero={numeroDe.get(p.id)} />)}
             </Seccion>
           )}
 
@@ -235,19 +244,13 @@ export function Hoy() {
               titulo={siguiente === ruta.cerca[0] ? 'También cerca de ti' : 'Cerca de ti'} tour={citasHoy.length ? undefined : 'lista'}
               nota={!posicion ? 'Sin ubicación: no se pueden ordenar' : cercanos.deCopia ? (navigator.onLine ? 'No se pudo actualizar: lista guardada' : 'Sin señal: lista guardada') : 'Del más cercano al más lejano'}
             >
-              {restoCerca.map((p) => <ParadaFila key={p.id} parada={p} />)}
+              {restoCerca.map((p) => <ParadaFila key={p.id} parada={p} numero={numeroDe.get(p.id)} />)}
               {cercanos.hayMas && (
                 <button className="btn btn-ghost tap" onClick={cercanos.verMas} disabled={cercanos.cargando} style={{ width: '100%' }}>
                   {cercanos.cargando ? 'Buscando…' : 'Ver más negocios'}
                 </button>
               )}
             </Seccion>
-          )}
-
-          {posicion == null && lista && (
-            <div className="card" style={{ padding: '14px 16px', fontSize: 15, fontWeight: 600, color: '#5a665f', lineHeight: 1.45 }}>
-              Activa tu ubicación para ver los negocios de tu territorio que te quedan más cerca.
-            </div>
           )}
 
           {ruta.visitadasHoy.length > 0 && (
@@ -262,6 +265,13 @@ export function Hoy() {
             </Plegable>
           )}
           </>}
+
+          {/* Siempre a la vista, al pie del panel. */}
+          <div className="hoy-pie">
+            <button data-tour="nuevo" className="btn btn-secondary tap" onClick={() => navigate('/visita/nueva')} style={{ width: '100%', boxShadow: '0 4px 14px rgba(20,60,40,.14)' }}>
+              <IconMas size={22} stroke={2.6} /> Registrar negocio nuevo
+            </button>
+          </div>
         </div>
       </div>
 
@@ -357,7 +367,7 @@ export function Hoy() {
           </div>
         </div>
       )}
-    </Pantalla>
+    </div>
   );
 }
 
@@ -381,72 +391,69 @@ function haceCuanto(ms: number): string {
   return `hace ${h} h${min % 60 ? ` ${min % 60} min` : ''}`;
 }
 
-const horaCorta = (t: number) => new Date(t).toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' });
-
-function Avance({ visitas, racha, ruta, nuevos, horas }: { visitas: number; racha: number; ruta: Parte; nuevos: Parte; horas: number[] }) {
-  // Dos metas que fija su líder: prospectos (de su lista o su territorio) y
-  // negocios nuevos que encuentra él. Lo de más en una no cubre la otra, así
-  // que no se suman: el número grande es la principal (prospectos) y la otra
-  // va abajo.
-  const ahora = useMinuto();
+// Su avance, compacto en el encabezado (el mapa se lleva el espacio). Son
+// dos metas que fija su líder: prospectos (de su lista o su territorio) y
+// negocios nuevos que encuentra él. Lo de más en una no cubre la otra, así
+// que van por separado.
+function MetaDelDia({ visitas, racha, ruta, nuevos }: { visitas: number; racha: number; ruta: Parte; nuevos: Parte }) {
   const conMetas = ruta.meta > 0 || nuevos.meta > 0;
-  const principal = ruta.meta > 0 ? { parte: ruta, nombre: 'prospectos' } : nuevos.meta > 0 ? { parte: nuevos, nombre: nuevos.meta === 1 ? 'negocio nuevo' : 'negocios nuevos' } : null;
-  const secundaria = ruta.meta > 0 && nuevos.meta > 0 ? nuevos : null;
-  const faltanProspectos = Math.max(0, ruta.meta - ruta.hechas);
-  const faltanNuevos = Math.max(0, nuevos.meta - nuevos.hechas);
-  const faltan = faltanProspectos + faltanNuevos;
-  const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
-  const mensaje = !conMetas
-    ? (visitas > 0 ? '¡Buen trabajo! Sigue así.' : 'Registra tu primera visita del día.')
-    : faltan === 0 ? '¡Cumpliste la meta de hoy!'
-      : faltanProspectos && faltanNuevos ? `Te faltan ${plural(faltanProspectos, 'prospecto', 'prospectos')} y ${plural(faltanNuevos, 'negocio nuevo', 'negocios nuevos')}.`
-        : faltanProspectos ? `Te ${faltanProspectos === 1 ? 'falta' : 'faltan'} ${plural(faltanProspectos, 'prospecto', 'prospectos')} por visitar.`
-          : `Ya cumpliste tus prospectos: te ${faltanNuevos === 1 ? 'falta' : 'faltan'} ${plural(faltanNuevos, 'negocio nuevo', 'negocios nuevos')}.`;
-  // El ritmo del día: hace cuánto fue la última y desde qué hora empezó.
-  const ultima = horas.length ? Math.max(...horas) : null;
-  const primera = horas.length ? Math.min(...horas) : null;
-  const sinVisitarHaceMucho = ultima != null && ahora - ultima > 90 * 60_000 && faltan > 0;
-  const hechas = principal ? principal.parte.hechas : visitas;
   return (
-    <section data-tour="avance" className="card" style={{ padding: '18px 20px' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span className="section-title" style={{ margin: 0 }}>{conMetas ? 'Tu meta de hoy' : 'Visitas de hoy'}</span>
-        {racha > 0 && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: 'var(--aviva-orange-100)', color: 'var(--aviva-orange-700)', padding: '6px 11px', borderRadius: 20, fontSize: 14, fontWeight: 800 }}>
-            <IconFuego size={16} color="var(--aviva-orange-500)" /> {racha} {racha === 1 ? 'día' : 'días'} seguidos
-          </span>
-        )}
-      </div>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-        <span style={{ fontSize: 52, fontWeight: 800, color: principal && hechas >= principal.parte.meta ? '#15703f' : 'var(--ink-900)', lineHeight: 1 }}>{hechas}</span>
-        <span style={{ fontSize: 20, fontWeight: 700, color: '#8a978f' }}>
-          {principal ? `de ${principal.parte.meta} ${principal.nombre}` : visitas === 1 ? 'visita' : 'visitas'}
-        </span>
-      </div>
-      {principal && <Barra pct={Math.min(100, Math.round((principal.parte.hechas / principal.parte.meta) * 100))} completa={principal.parte.hechas >= principal.parte.meta} alto={12} />}
-      {secundaria && <div style={{ marginTop: 14 }}><FilaMeta titulo="Negocios nuevos" parte={secundaria} /></div>}
-      <div style={{ fontSize: 15, fontWeight: 700, color: faltan === 0 && conMetas ? '#15703f' : '#3a4a41', marginTop: 12 }}>{mensaje}</div>
-      {ultima != null && primera != null && (
-        <div style={{ fontSize: 14, fontWeight: 600, color: sinVisitarHaceMucho ? '#a4591a' : '#6f7d75', marginTop: 4 }}>
-          Última visita {haceCuanto(ahora - ultima)} · empezaste a las {horaCorta(primera)}
+    <section data-tour="avance" className="hoy-meta card" aria-label="Tu meta de hoy" style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '8px 14px', borderRadius: 16 }}>
+      {conMetas ? <>
+        {ruta.meta > 0 && <Medidor titulo="Prospectos" parte={ruta} />}
+        {nuevos.meta > 0 && <Medidor titulo="Nuevos" parte={nuevos} />}
+      </> : (
+        <div style={{ lineHeight: 1.1 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: '.6px', color: '#6f7d75' }}>VISITAS DE HOY</div>
+          <div style={{ fontSize: 22, fontWeight: 800, color: 'var(--ink-900)', marginTop: 2 }}>{visitas}</div>
         </div>
+      )}
+      {racha > 0 && (
+        <span title={`${racha} ${racha === 1 ? 'día' : 'días'} seguidos cumpliendo tu meta`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--aviva-orange-100)', color: 'var(--aviva-orange-700)', padding: '6px 10px', borderRadius: 20, fontSize: 15, fontWeight: 800, flex: 'none' }}>
+          <IconFuego size={16} color="var(--aviva-orange-500)" /> {racha}
+        </span>
       )}
     </section>
   );
 }
 
-function FilaMeta({ titulo, parte }: { titulo: string; parte: Parte }) {
-  const pct = parte.meta > 0 ? Math.min(100, Math.round((parte.hechas / parte.meta) * 100)) : 100;
+function Medidor({ titulo, parte }: { titulo: string; parte: Parte }) {
   const completa = parte.hechas >= parte.meta;
+  const pct = Math.min(100, Math.round((parte.hechas / parte.meta) * 100));
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minHeight: 32 }}>
-        <span style={{ flex: 1, fontSize: 15, fontWeight: 700, color: '#3a4a41' }}>{titulo}</span>
-        <span style={{ fontSize: 15, fontWeight: 800, color: completa ? '#15703f' : 'var(--ink-900)' }}>
-          {completa && parte.meta > 0 ? '✓ ' : ''}{parte.hechas} de {parte.meta}
+    <div style={{ flex: '1 1 110px', minWidth: 110, lineHeight: 1.1 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '.6px', color: '#6f7d75', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{titulo}</span>
+        <span style={{ fontSize: 17, fontWeight: 800, color: completa ? '#15703f' : 'var(--ink-900)', whiteSpace: 'nowrap' }}>
+          {completa ? '✓ ' : ''}{parte.hechas}<span style={{ fontSize: 14, color: '#8a978f' }}>/{parte.meta}</span>
         </span>
       </div>
-      <Barra pct={pct} completa={completa} alto={10} />
+      <Barra pct={pct} completa={completa} alto={8} />
+    </div>
+  );
+}
+
+// Bajo su nombre: qué le falta hoy y su ritmo (hace cuánto fue la última).
+function RitmoDelDia({ visitas, horas, faltanProspectos, faltanNuevos, conMetas }: {
+  visitas: number; horas: number[]; faltanProspectos: number; faltanNuevos: number; conMetas: boolean;
+}) {
+  const ahora = useMinuto();
+  const faltan = faltanProspectos + faltanNuevos;
+  const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+  const mensaje = !conMetas
+    ? (visitas > 0 ? '¡Buen trabajo! Sigue así' : 'Registra tu primera visita del día')
+    : faltan === 0 ? '¡Cumpliste la meta de hoy!'
+      : faltanProspectos && faltanNuevos ? `Te faltan ${plural(faltanProspectos, 'prospecto', 'prospectos')} y ${plural(faltanNuevos, 'negocio nuevo', 'negocios nuevos')}`
+        : faltanProspectos ? `Te ${faltanProspectos === 1 ? 'falta' : 'faltan'} ${plural(faltanProspectos, 'prospecto', 'prospectos')}`
+          : `Te ${faltanNuevos === 1 ? 'falta' : 'faltan'} ${plural(faltanNuevos, 'negocio nuevo', 'negocios nuevos')}`;
+  const ultima = horas.length ? Math.max(...horas) : null;
+  const sinVisitarHaceMucho = ultima != null && ahora - ultima > 90 * 60_000 && faltan > 0;
+  return (
+    <div className="ellipsis" style={{ fontSize: 15, fontWeight: 700, marginTop: 2, color: faltan === 0 && conMetas ? '#15703f' : '#4f6157' }}>
+      {mensaje}
+      {ultima != null && (
+        <span style={{ fontWeight: 600, color: sinVisitarHaceMucho ? '#a4591a' : '#8a978f' }}> · última visita {haceCuanto(ahora - ultima)}</span>
+      )}
     </div>
   );
 }
@@ -671,7 +678,7 @@ function InvitacionAvisos({ onActivar, onPosponer }: { onActivar: () => void; on
   );
 }
 
-function SiguienteParada({ parada }: { parada: Parada }) {
+function SiguienteParada({ parada, numero }: { parada: Parada; numero?: number }) {
   const navigate = useNavigate();
   const ahora = useMinuto();
   const distancia = textoDistanciaCaminando(parada.distanciaM);
@@ -684,28 +691,31 @@ function SiguienteParada({ parada }: { parada: Parada }) {
   })() : null;
   const cuando = faltaMin == null ? '' : faltaMin <= 0 ? ' · YA ES LA HORA' : faltaMin < 60 ? ` · EN ${faltaMin} MIN` : ` · EN ${Math.floor(faltaMin / 60)} H${faltaMin % 60 ? ` ${faltaMin % 60} MIN` : ''}`;
   return (
-    <section data-tour="siguiente" data-zona="Siguiente parada" className="aparecer" style={{ background: 'var(--aviva-green-700)', borderRadius: 22, padding: '18px 20px 20px', color: '#fff' }}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <span style={{ fontSize: 13, fontWeight: 800, letterSpacing: '1px', color: '#9fd8b8' }}>
+    <section data-tour="siguiente" data-zona="Siguiente parada" className="aparecer" style={{ background: 'var(--aviva-green-700)', borderRadius: 20, padding: '16px 18px 18px', color: '#fff' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        {numero != null && (
+          <span aria-label={`Número ${numero} en el mapa`} style={{ flex: 'none', width: 28, height: 28, borderRadius: '50%', background: '#fff', color: 'var(--aviva-green-700)', fontSize: 15, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{numero}</span>
+        )}
+        <span style={{ flex: 1, fontSize: 13, fontWeight: 800, letterSpacing: '1px', color: '#9fd8b8' }}>
           {hora ? `CITA A LAS ${textoHora(hora).toUpperCase()}${cuando}` : parada.atrasada ? 'TE ESPERA DESDE ANTES · MÁS CERCANO' : 'EL MÁS CERCANO A TI'}
         </span>
-        {distancia && <span style={{ fontSize: 15, fontWeight: 800, background: 'rgba(255,255,255,.16)', padding: '5px 11px', borderRadius: 12 }}>a {distancia}</span>}
+        {distancia && <span style={{ flex: 'none', fontSize: 15, fontWeight: 800, background: 'rgba(255,255,255,.16)', padding: '5px 11px', borderRadius: 12 }}>a {distancia}</span>}
       </div>
-      <div style={{ fontSize: 24, fontWeight: 800, marginTop: 10, lineHeight: 1.2 }}>{parada.nombre}</div>
-      <div style={{ fontSize: 15, fontWeight: 500, color: '#cfe9da', marginTop: 6, lineHeight: 1.4 }}>
+      <div style={{ fontSize: 22, fontWeight: 800, marginTop: 8, lineHeight: 1.2 }}>{parada.nombre}</div>
+      <div className="ellipsis" style={{ fontSize: 15, fontWeight: 500, color: '#cfe9da', marginTop: 4 }}>
         {[parada.giro, parada.direccion].filter(Boolean).join(' · ')}
       </div>
-      <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
         <button
           onClick={() => navigate(`/llegar/${parada.id}`, { state: { prospecto: parada } })} className="btn tap"
-          style={{ flex: 1, minWidth: 150, background: 'rgba(255,255,255,.14)', color: '#fff', border: '2px solid rgba(255,255,255,.35)' }}
+          style={{ flex: 1, minWidth: 140, minHeight: 52, background: 'rgba(255,255,255,.14)', color: '#fff', border: '2px solid rgba(255,255,255,.35)' }}
         >
           <IconNavegar size={20} stroke={2.4} /> Cómo llegar
         </button>
         <button
           className="btn tap"
           onClick={() => navigate(`/visita/${parada.id}`, { state: { prospecto: parada } })}
-          style={{ flex: 1.3, minWidth: 170, background: '#fff', color: 'var(--aviva-green-700)' }}
+          style={{ flex: 1.3, minWidth: 160, minHeight: 52, background: '#fff', color: 'var(--aviva-green-700)' }}
         >
           Registrar visita
         </button>
@@ -774,65 +784,5 @@ function Plegable({ titulo, discreto = false, children }: { titulo: string; disc
       </button>
       {abierto && <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>{children}</div>}
     </div>
-  );
-}
-
-// Un mapa chico (una imagen de Google, no el mapa interactivo: pesa poco y
-// no carga Google Maps) con él, la siguiente parada y los más cercanos. Para
-// ubicarse de un vistazo; tocarlo abre el Mapa. Si la llave no tiene activada
-// la API de mapas estáticos (o no hay señal), no se muestra.
-const COLOR_SIGUIENTE = '0x15703f';
-const COLOR_OTROS = '0xe07a26';
-const COLOR_YO = '0x2a6fdb';
-
-function MiniMapa({ posicion, siguiente, otros }: { posicion: Posicion; siguiente: Parada; otros: Parada[] }) {
-  const navigate = useNavigate();
-  const caja = useRef<HTMLButtonElement>(null);
-  const [ancho, setAncho] = useState(0);
-  const [falla, setFalla] = useState(false);
-  // Solo se vuelve a pedir la imagen si se movió más de ~60 m (el GPS brinca).
-  const [centro, setCentro] = useState(posicion);
-  useEffect(() => {
-    const dLat = (posicion.lat - centro.lat) * 110540;
-    const dLng = (posicion.lng - centro.lng) * 111320 * Math.cos((centro.lat * Math.PI) / 180);
-    if (Math.hypot(dLat, dLng) > 60) setCentro(posicion);
-  }, [posicion, centro]);
-  useEffect(() => {
-    const el = caja.current;
-    if (!el) return;
-    const medir = () => setAncho(Math.min(640, Math.round(el.clientWidth / 20) * 20));
-    medir();
-    const ro = new ResizeObserver(medir);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const coord = (p: { lat?: number | null; lng?: number | null }) => `${p.lat!.toFixed(5)},${p.lng!.toFixed(5)}`;
-  const conUbicacion = (p: Parada) => p.lat != null && p.lng != null;
-  // Los ids ordenados: si dos negocios cambian de lugar en la lista, la imagen es la misma.
-  const demas = otros.filter((p) => p !== siguiente && conUbicacion(p));
-  const llave = [siguiente.id, ...demas.map((p) => p.id).sort()].join(',');
-  const url = useMemo(() => {
-    if (!GOOGLE_MAPS_API_KEY || !ancho) return null;
-    const q = new URLSearchParams({ size: `${ancho}x150`, scale: '2', language: 'es', region: 'mx' });
-    q.append('style', 'feature:poi|visibility:off');
-    q.append('style', 'feature:transit|visibility:off');
-    q.append('markers', `size:mid|color:${COLOR_YO}|${coord(centro)}`);
-    if (demas.length) q.append('markers', `size:small|color:${COLOR_OTROS}|${demas.map(coord).join('|')}`);
-    if (conUbicacion(siguiente)) q.append('markers', `color:${COLOR_SIGUIENTE}|label:1|${coord(siguiente)}`);
-    else q.set('zoom', '16');
-    q.set('key', GOOGLE_MAPS_API_KEY);
-    return `https://maps.googleapis.com/maps/api/staticmap?${q}`;
-  }, [ancho, centro, llave]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (falla || !GOOGLE_MAPS_API_KEY) return null;
-  return (
-    <button
-      ref={caja} className="tap card solo-acostada" onClick={() => navigate('/mapa')} aria-label="Abrir el mapa" data-track="Mapa chico"
-      style={{ position: 'relative', width: '100%', height: 150, padding: 0, overflow: 'hidden', background: '#e7ece4' }}
-    >
-      {url && <img src={url} alt="" onError={() => setFalla(true)} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />}
-      <span style={{ position: 'absolute', right: 10, bottom: 10, display: 'inline-flex', alignItems: 'center', gap: 6, background: '#fff', color: 'var(--aviva-green-700)', borderRadius: 12, padding: '7px 11px', fontSize: 14, fontWeight: 800, boxShadow: '0 2px 6px rgba(0,0,0,.15)' }}>
-        <IconMapa size={18} /> Ver mapa
-      </span>
-    </button>
   );
 }
