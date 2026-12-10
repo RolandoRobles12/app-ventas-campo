@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, type ConteoTerritorio, type ContornoGeo, type EstadoGeo, type MunicipioGeo, type MunicipioRef, type OpcionesTerritorio, type TerritorioDetalle, type ZonaPunto } from '../api';
+import { api, type ConteoTerritorio, type ContornoGeo, type ContornoMunicipioGeo, type EstadoGeo, type MunicipioGeo, type MunicipioRef, type OpcionesTerritorio, type TerritorioDetalle, type ZonaPunto } from '../api';
 import { useFilters } from '../filters';
 import { useToast } from '../toast';
 import { PageHeader } from '../components/FilterBar';
 import { MultiSelectDropdown } from '../components/MultiSelectDropdown';
-import { MapaTerritorio, NARANJA_RECORTE, VERDE_TERRITORIO } from '../components/MapaTerritorio';
+import { MapaTerritorio, NARANJA_RECORTE, VERDE_TERRITORIO, type MunicipioMapa } from '../components/MapaTerritorio';
 import { Aviso, boton } from '../components/ui';
-import { ICONO_TERRITORIO } from './Territorios';
+import { ICONO_TERRITORIO, nombreAutomatico } from './Territorios';
 
-// Crear un territorio: municipios completos (catálogo de INEGI), giros y
-// tamaño de negocio. Antes de crearlo se ve cuántos negocios tiene según el
+// Crear un territorio: municipios completos (catálogo de INEGI, de la lista
+// o con un clic en el mapa), giros y tamaño de negocio. Antes de crearlo se ve cuántos negocios tiene según el
 // DENUE (Cuantificar), por municipio y por giro, para ajustar sin esperar.
 // Al crearlo se van a su página, donde se importan por pasos.
 //
@@ -51,11 +51,12 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
   const [opciones, setOpciones] = useState<OpcionesTerritorio | null>(null);
   const [estados, setEstados] = useState<EstadoGeo[]>([]);
   const [nombre, setNombre] = useState(inicial?.nombre ?? '');
-  const [nombreTocado, setNombreTocado] = useState(editando);
   const [productoId, setProductoId] = useState(inicial?.productoId ?? '');
   const [ent, setEnt] = useState(inicial?.estado ?? '');
   const [municipiosEnt, setMunicipiosEnt] = useState<MunicipioGeo[]>([]);
   const [cargandoMun, setCargandoMun] = useState(false);
+  const [mapaEstado, setMapaEstado] = useState<ContornoMunicipioGeo[]>([]);
+  const [cargandoMapa, setCargandoMapa] = useState(false);
   const [buscarMun, setBuscarMun] = useState('');
   const [elegidos, setElegidos] = useState<MunicipioRef[]>(inicial?.municipios ?? []);
   const [contornos, setContornos] = useState<Record<string, ContornoGeo>>({});
@@ -92,9 +93,18 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
   }, [productoId, opciones]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    setMapaEstado([]);
     if (!ent) { setMunicipiosEnt([]); return; }
+    let vigente = true;
     setCargandoMun(true);
     api.municipiosGeo(ent).then(setMunicipiosEnt).catch(() => showToast('No se pudo leer el catálogo de municipios de INEGI', 'error')).finally(() => setCargandoMun(false));
+    // Todos los municipios del estado en el mapa, para elegirlos con un clic.
+    setCargandoMapa(true);
+    api.contornosEstadoGeo(ent)
+      .then((c) => { if (vigente) { setMapaEstado(c); setEncuadrar((n) => n + 1); } })
+      .catch(() => { if (vigente) showToast('No se pudieron dibujar los municipios del estado en el mapa; elígelos de la lista.', 'error'); })
+      .finally(() => { if (vigente) setCargandoMapa(false); });
+    return () => { vigente = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ent]);
 
@@ -107,13 +117,6 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
       api.contornoGeo(m.cvegeo).then((c) => { setContornos((x) => ({ ...x, [m.cvegeo]: c })); setEncuadrar((n) => n + 1); }).catch(() => {});
     }
   }, [elegidos]);
-
-  // Nombre sugerido mientras no lo escriban.
-  useEffect(() => {
-    if (nombreTocado) return;
-    const [a, ...resto] = elegidos;
-    setNombre(a ? `${a.nombre}${resto.length ? ` y ${resto.length} más` : ''}` : '');
-  }, [elegidos, nombreTocado]);
 
   // Conteo del DENUE, solo cuando se deja de mover la selección.
   useEffect(() => {
@@ -129,7 +132,7 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
     return () => clearTimeout(t);
   }, [elegidos, giros, estratos, opciones?.denue]);
 
-  const toggleMunicipio = (m: MunicipioGeo) => {
+  const toggleMunicipio = (m: MunicipioRef) => {
     setElegidos((l) => {
       if (l.some((x) => x.cvegeo === m.cvegeo)) return l.filter((x) => x.cvegeo !== m.cvegeo);
       if (l.length >= MAX_MUNICIPIOS) { showToast(`Un territorio puede tener hasta ${MAX_MUNICIPIOS} municipios.`, 'error'); return l; }
@@ -167,7 +170,7 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
     !elegidos.length && 'al menos un municipio',
     !giros.length && 'al menos un giro',
     !estratos.length && 'el tamaño de negocio',
-    !nombre.trim() && 'el nombre',
+    !nombre.trim() && 'el nombre del territorio',
     recorteIncompleto && 'terminar el recorte (3 esquinas o más) o quitarlo',
   ].filter(Boolean) as string[];
 
@@ -193,6 +196,8 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
     }
   };
 
+  const seleccionables = useMemo<MunicipioMapa[]>(() => mapaEstado.map((m) => ({ id: m.cvegeo, nombre: m.nombre, anillos: m.anillos })), [mapaEstado]);
+  const elegidosIds = useMemo(() => elegidos.map((m) => m.cvegeo), [elegidos]);
   const contornosMapa = useMemo(() => elegidos.filter((m) => contornos[m.cvegeo]).map((m) => ({ id: m.cvegeo, anillos: contornos[m.cvegeo] })), [elegidos, contornos]);
 
   return (
@@ -207,6 +212,13 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(340px, 410px) 1fr', gap: 16, alignItems: 'start' }}>
         <aside style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <Seccion n={1} titulo="Región">
+            <label style={etiqueta}>Nombre del territorio</label>
+            <input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Tehuacán sur, Sierra Negra, Corredor 150" style={input} maxLength={80} />
+            <div style={{ fontSize: 12, color: nombreAutomatico(nombre) ? '#94500f' : '#8a978f', marginTop: 4, marginBottom: 12 }}>
+              {nombreAutomatico(nombre)
+                ? 'Este nombre es el automático («municipio y N más»): ponle uno que el equipo reconozca.'
+                : 'Un nombre que el equipo reconozca; los municipios ya se ven aparte.'}
+            </div>
             <label style={etiqueta}>Estado</label>
             <select className="fsel" value={ent} onChange={(e) => cambiarEstado(e.target.value)} style={{ width: '100%' }} disabled={editando}
               title={editando ? 'El estado no se cambia: para otro estado crea otro territorio' : undefined}>
@@ -216,6 +228,9 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
             {ent && (
               <>
                 <label style={{ ...etiqueta, marginTop: 12 }}>Municipios <span style={{ fontWeight: 400, color: '#8a978f' }}>({elegidos.length} de hasta {MAX_MUNICIPIOS})</span></label>
+                <div style={{ fontSize: 12, color: '#8a978f', marginBottom: 8 }}>
+                  {cargandoMapa ? 'Dibujando los municipios del estado en el mapa…' : 'Búscalos en la lista o haz clic en el mapa: un clic lo agrega y otro lo quita.'}
+                </div>
                 {elegidos.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
                     {elegidos.map((m) => {
@@ -300,8 +315,6 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
               options={delProducto.map((v) => ({ value: v.id, label: v.nombre }))} selected={vendedorIds} onChange={setVendedorIds}
             />
             <div style={{ fontSize: 12, color: '#8a978f', marginTop: 6 }}>Comparten la lista: a cada uno le salen primero los más cercanos, y el que visita un negocio se lo queda. Puedes cambiarlos después.</div>
-            <label style={{ ...etiqueta, marginTop: 12 }}>Nombre</label>
-            <input value={nombre} onChange={(e) => { setNombre(e.target.value); setNombreTocado(true); }} placeholder="Ej. Zona metropolitana norte" style={input} maxLength={80} />
           </Seccion>
 
           <div style={{ background: '#fff', border: '1px solid #e3eae5', borderRadius: 12, padding: '14px 16px' }}>
@@ -331,11 +344,13 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
           <MapaTerritorio
             contornos={contornosMapa} recorte={recorte} dibujando={dibujando} onRecorte={setRecorte}
             encuadrarToken={encuadrar} alto="calc(100vh - 150px)"
+            seleccionables={seleccionables} elegidos={elegidosIds} onElegir={(m) => toggleMunicipio({ cvegeo: m.id, nombre: m.nombre })}
           />
           <div style={{ marginTop: 8, display: 'flex', gap: 16, fontSize: 12, color: '#5a665f' }}>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 12, height: 3, background: VERDE_TERRITORIO }} />Municipios elegidos</span>
+            {seleccionables.length > 0 && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 12, height: 1, background: '#5f6f66' }} />Otros municipios del estado (clic para agregar)</span>}
             {recorte && <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><span style={{ width: 12, height: 3, background: NARANJA_RECORTE }} />Recorte</span>}
-            {!elegidos.length && <span>Elige un estado y sus municipios para verlos aquí.</span>}
+            {!ent && <span>Elige un estado para ver sus municipios aquí.</span>}
           </div>
         </div>
       </div>
