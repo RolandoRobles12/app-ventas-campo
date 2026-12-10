@@ -20,7 +20,9 @@ function loadApp() {
 
 // 120s: "Generar ruta" consulta el DENUE (hasta 20s por giro) además de
 // Firestore; con el default de 60s una zona lenta podía cortarse a medias.
-export const api = onRequest({ timeoutSeconds: 120 }, async (req, res) => {
+// 512 MiB: la primera vez que se pide un estado para el mapa de territorios
+// se procesan sus contornos del INEGI (hasta ~200 MB); luego quedan en Storage.
+export const api = onRequest({ timeoutSeconds: 120, memory: '512MiB' }, async (req, res) => {
   try {
     if (!appPromise) appPromise = loadApp();
     const app = await appPromise;
