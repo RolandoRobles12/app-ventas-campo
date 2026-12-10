@@ -56,6 +56,7 @@ export interface EstadoGeo { cve: string; nombre: string }
 export interface MunicipioGeo { cvegeo: string; cve: string; nombre: string; poblacion: number }
 // Anillos de un contorno en [lng, lat].
 export type ContornoGeo = [number, number][][];
+export interface ContornoMunicipioGeo { cvegeo: string; nombre: string; anillos: ContornoGeo }
 export interface ImportacionTerritorio {
   estado: 'pendiente' | 'importando' | 'lista' | 'error';
   tarea: number; registro: number; tareas: number; recibidos: number; creados: number;
@@ -364,6 +365,7 @@ export const api = {
   estadosGeo: () => req<EstadoGeo[]>('/territorios/geo/estados'),
   municipiosGeo: (ent: string) => req<MunicipioGeo[]>(`/territorios/geo/municipios/${ent}`),
   contornoGeo: (cvegeo: string) => req<ContornoGeo>(`/territorios/geo/contorno/${cvegeo}`),
+  contornosEstadoGeo: (ent: string) => req<ContornoMunicipioGeo[]>(`/territorios/geo/contornos/${ent}`),
   contarTerritorio: (data: Pick<TerritorioNuevo, 'municipios' | 'giros' | 'estratos'>) => req<ConteoTerritorio>('/territorios/contar', post(data)),
   crearTerritorio: (data: TerritorioNuevo) => req<Territorio>('/territorios', post(data)),
   editarTerritorio: (id: string, data: Partial<Pick<Territorio, 'nombre' | 'vendedorIds' | 'activo' | 'municipios' | 'recorte' | 'giros' | 'estratos'>>) =>

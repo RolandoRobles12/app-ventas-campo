@@ -20,6 +20,9 @@ export const ICONO_TERRITORIO = (
 
 const num = (n: number) => n.toLocaleString('es-MX');
 
+// El nombre que antes se ponía solo («Tehuacán y 4 más»): conviene cambiarlo.
+export const nombreAutomatico = (nombre: string) => /^.+ y \d+ más$/.test(nombre.trim());
+
 export function resumenMunicipios(t: Pick<Territorio, 'municipios' | 'recorte'>): string {
   const [a, ...resto] = t.municipios.map((m) => m.nombre);
   return `${a ?? '—'}${resto.length ? ` +${resto.length}` : ''}${t.recorte ? ' · recortado' : ''}`;
@@ -97,7 +100,10 @@ export function Territorios() {
           return (
             <Link key={t.id} to={`/territorios/${t.id}`} className="rowh" style={{ display: 'grid', gridTemplateColumns: GRID_T, gap: 12, alignItems: 'center', padding: '12px 18px', borderBottom: '1px solid #f2f5f2', fontSize: 13, color: 'inherit', textDecoration: 'none' }}>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontWeight: 600, color: '#263238' }}>{t.nombre}</div>
+                <div style={{ fontWeight: 600, color: '#263238' }}>
+                  {t.nombre}
+                  {nombreAutomatico(t.nombre) && <span title="Es el nombre automático: edítalo para ponerle uno propio" style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: '#94500f', background: '#fdecdb', borderRadius: 999, padding: '1px 7px' }}>Ponle nombre</span>}
+                </div>
                 <div style={{ fontSize: 12, color: '#8a978f', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{resumenMunicipios(t)} · {t.giros.length} {t.giros.length === 1 ? 'giro' : 'giros'}</div>
               </div>
               <div><span style={prodBadgeStyle(nombreProducto(t.productoId))}>{nombreProducto(t.productoId)}</span></div>
