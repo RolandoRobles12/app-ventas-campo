@@ -30,6 +30,7 @@ import { notificacionesRouter } from './routes/notificaciones.js';
 import { solicitudesRouter } from './routes/solicitudes.js';
 import { interaccionesRouter } from './routes/interacciones.js';
 import { grabacionesRouter } from './routes/grabaciones.js';
+import { bucket } from './storageBucket.js';
 import { opinionesRouter } from './routes/opiniones.js';
 
 export const app = express();
@@ -83,7 +84,11 @@ app.use('/api/grabaciones', grabacionesRouter);
 app.use('/api/opiniones', opinionesRouter);
 
 app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error(err);
+  // Bucket mal configurado: una línea que dice qué arreglar en vez de la
+  // respuesta completa de Google (que se repite cada vez que la app reintenta).
+  if (err?.code === 404 && /bucket does not exist/i.test(err?.message ?? '')) {
+    console.error(`Storage: no existe el bucket "${bucket().name}". Revisa STORAGE_BUCKET en server/.env (o quítala): el de este proyecto se ve en Firebase → Storage, normalmente "<proyecto>.firebasestorage.app".`);
+  } else console.error(err);
   res.status(500).json({ error: 'internal_error', message: err?.message });
 });
 

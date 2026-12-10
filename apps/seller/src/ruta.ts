@@ -23,6 +23,21 @@ export function textoDistancia(m: number | null | undefined): string | null {
   return `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`;
 }
 
+// Minutos caminando: a 4.5 km/h y con 30 % más por las vueltas de las
+// calles (la distancia es en línea recta). Muy lejos no se dice.
+export function minutosCaminando(m: number | null | undefined): number | null {
+  if (m == null) return null;
+  const min = Math.max(1, Math.round((m * 1.3) / 75));
+  return min > 90 ? null : min;
+}
+
+// "160 m · 3 min" (o solo la distancia si queda muy lejos para caminar).
+export function textoDistanciaCaminando(m: number | null | undefined): string | null {
+  const d = textoDistancia(m);
+  const min = minutosCaminando(m);
+  return d && min != null ? `${d} · ${min} min` : d;
+}
+
 export function comoLlegarUrl(p: { lat?: number | null; lng?: number | null; direccion: string }): string {
   const destino = p.lat != null && p.lng != null ? `${p.lat},${p.lng}` : encodeURIComponent(p.direccion);
   return `https://www.google.com/maps/dir/?api=1&destination=${destino}`;
@@ -94,12 +109,13 @@ export function agruparCerca(propios: Prospecto[], territorio: Prospecto[], pos:
   return { citasHoy, cerca, agendados, visitadasHoy };
 }
 
-// Una cita manda cuando falta una hora o menos (o ya pasó su hora); si no,
-// el negocio más cercano.
+// Una cita manda cuando falta una hora o menos (o ya pasó su hora; antes si
+// le toma más llegar); si no, el negocio más cercano.
 const MINUTOS_ANTES_DE_CITA = 60;
 
 export function siguienteParada(r: ListaCerca, ahora = new Date()): Parada | undefined {
   const minutoActual = ahora.getHours() * 60 + ahora.getMinutes();
-  const cita = r.citasHoy.find((c) => minutosDelDia(horaCita(c)!) - minutoActual <= MINUTOS_ANTES_DE_CITA);
+  // Si queda lejos, manda antes: lo que tarda en llegar caminando y 15 min de holgura.
+  const cita = r.citasHoy.find((c) => minutosDelDia(horaCita(c)!) - minutoActual <= Math.max(MINUTOS_ANTES_DE_CITA, (minutosCaminando(c.distanciaM) ?? 0) + 15));
   return cita ?? r.cerca[0] ?? r.citasHoy[0];
 }
