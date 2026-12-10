@@ -3,7 +3,7 @@ import { db, FieldValue, Timestamp } from '../db.js';
 import { chunkArray } from '../firestore-helpers.js';
 import { isDenueConfigured, puntoEnPoligono, type PuntoGeo } from '../integrations/denue.js';
 import { ESTRATOS, GIROS_CON_SCIAN, SCIAN_POR_GIRO, TAMANO_PAGINA, cuantificar, paginaArea } from '../integrations/denueArea.js';
-import { contornoMunicipio, contornosEstado, estados, municipios } from '../integrations/inegiGeo.js';
+import { contornoMunicipio, estados, municipios, municipiosEnCuadro, municipiosPais } from '../integrations/inegiGeo.js';
 import {
   COL_LEADS, COL_TERRITORIOS, aplicarResumen, contarCeldas, geohashDe, resumenRef, idLead, negociosTrabajados,
   type ImportacionTerritorio, type LeadDoc, type TerritorioDoc,
@@ -11,9 +11,11 @@ import {
 
 // Territorios (solo admin): el líder elige municipios, giros y vendedores; los
 // negocios se importan del DENUE por pasos y quedan como una lista compartida.
-//   GET  /geo/estados · /geo/municipios/:ent · /geo/contorno/:cvegeo
-//   GET  /geo/contornos/:ent → todos los municipios del estado (para el mapa)
-//   GET  /opciones           → giros con código SCIAN y estratos
+//   GET  /geo/estados · /geo/municipios (todo el país) · /geo/municipios/:ent
+//   GET  /geo/contorno/:cvegeo
+//   GET  /geo/cuadro/:lng/:lat → contornos de los municipios en ese cuadro de
+//                                1° (el mapa los pide para elegir con un clic)
+//   GET  /opciones           → giros con código SCIAN y los tamaños que se buscan
 //   POST /contar             → cuántos negocios hay (antes de crear)
 //   GET  /  · GET /:id       → lista y detalle con avance
 //   POST /                   → crea (sin importar todavía)
@@ -38,18 +40,28 @@ const bad = (res: import('express').Response, message: string, error = 'INVALIDO
 territoriosRouter.get('/geo/estados', async (_req, res) => res.json(await estados()));
 territoriosRouter.get('/geo/municipios/:ent', async (req, res) => res.json(await municipios(req.params.ent)));
 territoriosRouter.get('/geo/contorno/:cvegeo', async (req, res) => res.json(await contornoMunicipio(req.params.cvegeo)));
-territoriosRouter.get('/geo/contornos/:ent', async (req, res) => {
+territoriosRouter.get('/geo/municipios', async (_req, res) => {
   res.set('Cache-Control', 'private, max-age=86400');
-  res.json(await contornosEstado(req.params.ent));
+  res.json(await municipiosPais());
+});
+territoriosRouter.get('/geo/cuadro/:lng/:lat', async (req, res) => {
+  const lng = Number(req.params.lng), lat = Number(req.params.lat);
+  if (!Number.isInteger(lng) || !Number.isInteger(lat)) return bad(res, 'Cuadro inválido.');
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.json(await municipiosEnCuadro(lng, lat));
 });
 
 territoriosRouter.get('/opciones', (_req, res) => {
   res.json({
     denue: isDenueConfigured(),
     giros: GIROS_CON_SCIAN.map((g) => ({ giro: g, scian: SCIAN_POR_GIRO[g] })),
-    estratos: Object.entries(ESTRATOS).map(([v, l]) => ({ valor: Number(v), etiqueta: l })),
+    estratos: ESTRATOS_TERRITORIO.map((v) => ({ valor: v, etiqueta: ESTRATOS[v] })),
   });
 });
+
+// El tamaño no se elige: siempre se buscan micronegocios y pequeños (de 0 a
+// 10 personas); los más grandes casi nunca son clientes.
+const ESTRATOS_TERRITORIO = [1, 2];
 
 interface ConfigBusqueda { municipios: { cvegeo: string; nombre: string }[]; giros: string[]; estratos: number[] }
 
@@ -59,12 +71,9 @@ function leerBusqueda(body: any): ConfigBusqueda | string {
     : [];
   if (!municipios.length) return 'Elige al menos un municipio.';
   if (municipios.length > MAX_MUNICIPIOS) return `Un territorio puede tener hasta ${MAX_MUNICIPIOS} municipios.`;
-  if (new Set(municipios.map((m: { cvegeo: string }) => m.cvegeo.slice(0, 2))).size > 1) return 'Todos los municipios deben ser del mismo estado.';
   const giros = Array.isArray(body?.giros) ? [...new Set((body.giros as unknown[]).filter((g): g is string => typeof g === 'string' && !!SCIAN_POR_GIRO[g]))] : [];
   if (!giros.length) return 'Elige al menos un giro.';
-  const estratos = Array.isArray(body?.estratos) ? [...new Set((body.estratos as unknown[]).map(Number).filter((e) => ESTRATOS[e]))].sort() : [1];
-  if (!estratos.length) return 'Elige al menos un tamaño de negocio.';
-  return { municipios, giros, estratos };
+  return { municipios, giros, estratos: [...ESTRATOS_TERRITORIO] };
 }
 
 function leerRecorte(raw: unknown): PuntoGeo[] | null | string {
@@ -179,7 +188,7 @@ territoriosRouter.patch('/:id', async (req, res) => {
   if (req.body?.municipios !== undefined) {
     const b = leerBusqueda(req.body);
     if (typeof b === 'string') return bad(res, b);
-    if (b.municipios[0].cvegeo.slice(0, 2) !== t.estado) return bad(res, 'Los municipios deben ser del mismo estado del territorio.');
+    cambios.estado = b.municipios[0].cvegeo.slice(0, 2);
     const recorte = leerRecorte(req.body?.recorte);
     if (typeof recorte === 'string') return bad(res, recorte);
     const antes = t.municipios.map((m) => m.cvegeo);

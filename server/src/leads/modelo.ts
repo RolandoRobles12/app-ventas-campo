@@ -70,7 +70,9 @@ export interface ImportacionTerritorio {
 export interface TerritorioDoc {
   nombre: string;
   productoId: string;
-  estado: string; // clave de 2 dígitos
+  // Clave de 2 dígitos del estado del primer municipio. Un territorio puede
+  // tener municipios de varios estados (los de una frontera).
+  estado: string;
   municipios: { cvegeo: string; nombre: string }[];
   recorte: PuntoGeo[] | null;
   giros: string[];
