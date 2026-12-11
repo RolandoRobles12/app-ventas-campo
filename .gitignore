@@ -21,3 +21,4 @@ functions/src/_server/
 *firebase-adminsdk*.json
 serviceAccount*.json
 service-account*.json
+.cache-inegi/
