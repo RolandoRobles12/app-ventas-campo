@@ -3,7 +3,7 @@ import { db, FieldValue, Timestamp } from '../db.js';
 import { chunkArray } from '../firestore-helpers.js';
 import { isDenueConfigured, puntoEnPoligono, type PuntoGeo } from '../integrations/denue.js';
 import { ESTRATOS, GIROS_CON_SCIAN, SCIAN_POR_GIRO, TAMANO_PAGINA, cuantificar, paginaArea } from '../integrations/denueArea.js';
-import { contornoMunicipio, estados, municipios, municipiosEnCuadro, municipiosPais } from '../integrations/inegiGeo.js';
+import { contornoMunicipio, estados, municipios } from '../integrations/inegiGeo.js';
 import {
   COL_LEADS, COL_TERRITORIOS, aplicarResumen, contarCeldas, geohashDe, resumenRef, idLead, negociosTrabajados,
   type ImportacionTerritorio, type LeadDoc, type TerritorioDoc,
@@ -11,10 +11,9 @@ import {
 
 // Territorios (solo admin): el líder elige municipios, giros y vendedores; los
 // negocios se importan del DENUE por pasos y quedan como una lista compartida.
-//   GET  /geo/estados · /geo/municipios (todo el país) · /geo/municipios/:ent
-//   GET  /geo/contorno/:cvegeo
-//   GET  /geo/cuadro/:lng/:lat → contornos de los municipios en ese cuadro de
-//                                1° (el mapa los pide para elegir con un clic)
+//   GET  /geo/estados · /geo/municipios/:ent · /geo/contorno/:cvegeo
+//        (el formulario busca y dibuja los municipios con archivos estáticos:
+//        apps/admin/public/geo, de scripts/geo-municipios.mjs)
 //   GET  /opciones           → giros con código SCIAN y los tamaños que se buscan
 //   POST /contar             → cuántos negocios hay (antes de crear)
 //   GET  /  · GET /:id       → lista y detalle con avance
@@ -40,16 +39,6 @@ const bad = (res: import('express').Response, message: string, error = 'INVALIDO
 territoriosRouter.get('/geo/estados', async (_req, res) => res.json(await estados()));
 territoriosRouter.get('/geo/municipios/:ent', async (req, res) => res.json(await municipios(req.params.ent)));
 territoriosRouter.get('/geo/contorno/:cvegeo', async (req, res) => res.json(await contornoMunicipio(req.params.cvegeo)));
-territoriosRouter.get('/geo/municipios', async (_req, res) => {
-  res.set('Cache-Control', 'private, max-age=86400');
-  res.json(await municipiosPais());
-});
-territoriosRouter.get('/geo/cuadro/:lng/:lat', async (req, res) => {
-  const lng = Number(req.params.lng), lat = Number(req.params.lat);
-  if (!Number.isInteger(lng) || !Number.isInteger(lat)) return bad(res, 'Cuadro inválido.');
-  res.set('Cache-Control', 'private, max-age=86400');
-  res.json(await municipiosEnCuadro(lng, lat));
-});
 
 territoriosRouter.get('/opciones', (_req, res) => {
   res.json({

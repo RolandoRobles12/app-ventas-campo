@@ -24,7 +24,7 @@ export const COLORES_LEAD = ['#1d8f5a', '#9aa39c'];
 
 export function MapaTerritorio({
   contornos, recorte = null, dibujando = false, onRecorte, puntos = [], colores = COLORES_LEAD, onPunto, seleccion = null,
-  restringidas = [], encuadrarToken = 0, alto = 520, seleccionables = [], elegidos = [], onElegir, onVista, aviso,
+  restringidas = [], encuadrarToken = 0, encuadre = null, alto = 520, seleccionables = [], elegidos = [], onElegir, onVista, aviso,
 }: {
   contornos: ContornoMapa[];
   recorte?: ZonaPunto[] | null;
@@ -38,6 +38,8 @@ export function MapaTerritorio({
   restringidas?: ZonaPunto[][];
   // Cambiarlo vuelve a encuadrar el mapa en los contornos (o los puntos).
   encuadrarToken?: number;
+  // Si viene, el encuadre va a este recuadro [oeste, sur, este, norte].
+  encuadre?: [number, number, number, number] | null;
   alto?: number | string;
   seleccionables?: MunicipioMapa[];
   elegidos?: string[];
@@ -173,9 +175,13 @@ export function MapaTerritorio({
   useEffect(() => { if (listo) capa.current?.setPuntos(puntos); }, [puntos, listo]);
   useEffect(() => { if (listo) capa.current?.setSeleccion(seleccion); }, [seleccion, listo]);
 
-  // Encuadre: los contornos; sin contornos, los puntos.
+  // Encuadre: el recuadro pedido; si no, los contornos; sin contornos, los puntos.
   useEffect(() => {
     if (!listo || !mapa.current) return;
+    if (encuadre) {
+      mapa.current.fitBounds({ west: encuadre[0], south: encuadre[1], east: encuadre[2], north: encuadre[3] }, 30);
+      return;
+    }
     const b = new google.maps.LatLngBounds();
     let hay = false;
     for (const c of contornos) for (const a of c.anillos) for (const [lng, lat] of a) { b.extend({ lat, lng }); hay = true; }

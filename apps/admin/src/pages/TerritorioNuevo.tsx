@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, type ConteoTerritorio, type ContornoGeo, type ContornoMunicipioGeo, type EstadoGeo, type MunicipioGeo, type MunicipioRef, type OpcionesTerritorio, type TerritorioDetalle, type ZonaPunto } from '../api';
+import { api, type ConteoTerritorio, type MunicipioRef, type OpcionesTerritorio, type TerritorioDetalle, type ZonaPunto } from '../api';
 import { useFilters } from '../filters';
 import { useToast } from '../toast';
 import { PageHeader } from '../components/FilterBar';
@@ -8,6 +8,7 @@ import { MultiSelectDropdown } from '../components/MultiSelectDropdown';
 import { MapaTerritorio, NARANJA_RECORTE, VERDE_TERRITORIO, type MunicipioMapa, type VistaMapa } from '../components/MapaTerritorio';
 import { Aviso, boton } from '../components/ui';
 import { ICONO_TERRITORIO, nombreAutomatico } from './Territorios';
+import { catalogoGeo, cuadroGeo, cuadrosDe, type CatalogoGeo, type ContornoCat, type MunicipioCat, type Recuadro } from '../geoMunicipios';
 
 // Crear un territorio: municipios completos (catálogo de INEGI) y giros. Se
 // busca el primer municipio por nombre, en todo el país, y los de alrededor se
@@ -22,21 +23,18 @@ import { ICONO_TERRITORIO, nombreAutomatico } from './Territorios';
 // negocios sin visitar que ya no entran y se traen los nuevos.
 
 const MAX_MUNICIPIOS = 30;
-// Desde qué zoom el mapa pide los municipios de lo que se ve (más lejos serían
-// demasiados), y a lo más cuántos cuadros de 1° por vista.
+// Desde qué zoom el mapa muestra los municipios de lo que se ve (más lejos
+// serían demasiados), y a lo más cuántos cuadros de 1° por vista.
 const ZOOM_MUNICIPIOS = 9;
 const MAX_CUADROS_VISTA = 12;
 // Alrededor de cada municipio elegido se cargan sus vecinos (en grados).
 const MARGEN_VECINOS = 0.15;
 const num = (n: number) => n.toLocaleString('es-MX');
 const sinAcentos = (t: string) => t.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').trim();
-
-// Los cuadros de 1° (por su esquina suroeste) que toca un recuadro.
-function cuadrosDe(oeste: number, sur: number, este: number, norte: number): string[] {
-  const out: string[] = [];
-  for (let x = Math.floor(oeste); x <= Math.floor(este); x++) for (let y = Math.floor(sur); y <= Math.floor(norte); y++) out.push(`${x},${y}`);
-  return out;
-}
+const ampliar = ([o, s, e, n]: Recuadro, m: number): Recuadro => [o - m, s - m, e + m, n + m];
+const unir = (cajas: Recuadro[]): Recuadro | null => (cajas.length
+  ? [Math.min(...cajas.map((c) => c[0])), Math.min(...cajas.map((c) => c[1])), Math.max(...cajas.map((c) => c[2])), Math.max(...cajas.map((c) => c[3]))]
+  : null);
 
 export function TerritorioNuevo() {
   return <FormularioTerritorio />;
@@ -66,17 +64,15 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
   const editando = !!inicial;
 
   const [opciones, setOpciones] = useState<OpcionesTerritorio | null>(null);
-  const [estados, setEstados] = useState<EstadoGeo[]>([]);
   const [nombre, setNombre] = useState(inicial?.nombre ?? '');
   const [productoId, setProductoId] = useState(inicial?.productoId ?? '');
-  const [catalogo, setCatalogo] = useState<MunicipioGeo[]>([]);
-  const [cargandoMun, setCargandoMun] = useState(true);
-  const [alrededor, setAlrededor] = useState<Record<string, ContornoMunicipioGeo>>({});
+  const [cat, setCat] = useState<CatalogoGeo | null>(null);
+  const [alrededor, setAlrededor] = useState<Record<string, ContornoCat>>({});
+  const [encuadre, setEncuadre] = useState<Recuadro | null>(null);
   const [cuadrosCargando, setCuadrosCargando] = useState(0);
   const [vista, setVista] = useState<VistaMapa | null>(null);
   const [buscarMun, setBuscarMun] = useState('');
   const [elegidos, setElegidos] = useState<MunicipioRef[]>(inicial?.municipios ?? []);
-  const [contornos, setContornos] = useState<Record<string, ContornoGeo>>({});
   const [recorte, setRecorte] = useState<ZonaPunto[] | null>(inicial?.recorte ?? null);
   const [dibujando, setDibujando] = useState(false);
   const [giros, setGiros] = useState<string[]>(inicial?.giros ?? []);
@@ -89,14 +85,15 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
 
   useEffect(() => {
     api.opcionesTerritorio().then(setOpciones).catch((e) => showToast(e.message || 'No se pudieron leer las opciones', 'error'));
-    api.estadosGeo().then(setEstados).catch(() => showToast('No se pudo leer el catálogo de estados de INEGI', 'error'));
-    api.municipiosPaisGeo().then(setCatalogo).catch(() => showToast('No se pudo leer el catálogo de municipios de INEGI', 'error')).finally(() => setCargandoMun(false));
+    catalogoGeo().then(setCat).catch(() => showToast('No se pudo leer el catálogo de municipios', 'error'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // El tamaño no se elige: los que el servidor busca (0 a 5 y 6 a 10 personas).
   const estratos = useMemo(() => opciones?.estratos.map((e) => e.valor) ?? inicial?.estratos ?? [], [opciones, inicial]);
-  const abrev = useMemo(() => Object.fromEntries(estados.map((e) => [e.cve, e.abrev])), [estados]);
+  const abrev = useMemo(() => Object.fromEntries((cat?.estados ?? []).map((e) => [e.cve, e.abrev])), [cat]);
+  const porClave = useMemo(() => new Map((cat?.municipios ?? []).map((m) => [m.cvegeo, m])), [cat]);
+  const cargandoMun = !cat;
   const estadoDe = (cvegeo: string) => abrev[cvegeo.slice(0, 2)] ?? '';
 
   // Producto inicial: el del filtro, si hay uno solo.
@@ -114,47 +111,37 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
     setVendedorIds([]);
   }, [productoId, opciones]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Contorno de cada municipio elegido (se piden una vez). El mapa se encuadra
-  // cuando llega uno elegido de la lista (o al abrir para editar), no con los
-  // que se eligen con clic en el mapa: ahí ya se está viendo.
-  const pedidos = useRef(new Set<string>());
-  const encuadrarAlLlegar = useRef(new Set<string>((inicial?.municipios ?? []).map((m) => m.cvegeo)));
+  // Al abrir para editar, el mapa se encuadra en sus municipios.
+  const encuadroInicial = useRef(false);
   useEffect(() => {
-    for (const m of elegidos) {
-      if (pedidos.current.has(m.cvegeo)) continue;
-      pedidos.current.add(m.cvegeo);
-      api.contornoGeo(m.cvegeo).then((c) => {
-        setContornos((x) => ({ ...x, [m.cvegeo]: c }));
-        if (encuadrarAlLlegar.current.delete(m.cvegeo)) setEncuadrar((n) => n + 1);
-      }).catch(() => {});
-    }
-  }, [elegidos]);
+    if (!cat || encuadroInicial.current || !elegidos.length) return;
+    encuadroInicial.current = true;
+    const caja = unir(elegidos.map((m) => porClave.get(m.cvegeo)?.caja).filter((c): c is Recuadro => !!c));
+    if (caja) { setEncuadre(caja); setEncuadrar((n) => n + 1); }
+  }, [cat]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Los municipios de alrededor, para elegirlos con un clic (de cualquier
-  // estado): los que tocan los elegidos y, de cerca, todo lo que se ve. Se
-  // piden por cuadros de 1°, cada uno una sola vez.
+  // Los contornos de los elegidos y de los de alrededor (de cualquier estado):
+  // los que tocan a los elegidos y, de cerca, todo lo que se ve. Vienen por
+  // cuadros de 1° de archivos estáticos (ver geoMunicipios.ts).
   const cuadrosPedidos = useRef(new Set<string>());
   useEffect(() => {
-    if (!elegidos.length) return;
+    if (!cat || !elegidos.length) return;
     const quiero = new Set<string>();
     for (const m of elegidos) {
-      const c = contornos[m.cvegeo];
-      if (!c) continue;
-      let [o, s, e, n] = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const a of c) for (const [lng, lat] of a) { o = Math.min(o, lng); s = Math.min(s, lat); e = Math.max(e, lng); n = Math.max(n, lat); }
-      cuadrosDe(o - MARGEN_VECINOS, s - MARGEN_VECINOS, e + MARGEN_VECINOS, n + MARGEN_VECINOS).forEach((k) => quiero.add(k));
+      const c = porClave.get(m.cvegeo);
+      if (c) cuadrosDe(ampliar(c.caja, MARGEN_VECINOS)).forEach((k) => quiero.add(k));
     }
     if (vista && vista.zoom >= ZOOM_MUNICIPIOS) {
-      const enVista = cuadrosDe(vista.oeste, vista.sur, vista.este, vista.norte);
+      const enVista = cuadrosDe([vista.oeste, vista.sur, vista.este, vista.norte]);
       if (enVista.length <= MAX_CUADROS_VISTA) enVista.forEach((k) => quiero.add(k));
     }
     for (const k of quiero) {
       if (cuadrosPedidos.current.has(k)) continue;
       cuadrosPedidos.current.add(k);
-      const [lng, lat] = k.split(',').map(Number);
       setCuadrosCargando((n) => n + 1);
-      api.cuadroGeo(lng, lat)
+      cuadroGeo(k)
         .then((lista) => setAlrededor((x) => {
+          if (lista.every((m) => x[m.cvegeo])) return x;
           const y = { ...x };
           for (const m of lista) if (!y[m.cvegeo]) y[m.cvegeo] = m;
           return y;
@@ -162,7 +149,7 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
         .catch(() => { cuadrosPedidos.current.delete(k); })
         .finally(() => setCuadrosCargando((n) => n - 1));
     }
-  }, [elegidos, contornos, vista]);
+  }, [cat, porClave, elegidos, vista]);
 
   // Conteo del DENUE, solo cuando se deja de mover la selección.
   useEffect(() => {
@@ -190,12 +177,14 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
   const q = sinAcentos(buscarMun);
   const filtrados = useMemo(() => {
     if (q.length < 2) return [];
-    return catalogo.map((m) => ({ m, n: sinAcentos(m.nombre) })).filter((x) => x.n.includes(q))
+    return (cat?.municipios ?? []).map((m) => ({ m, n: sinAcentos(m.nombre) })).filter((x) => x.n.includes(q))
       .sort((a, b) => Number(b.n.startsWith(q)) - Number(a.n.startsWith(q)) || b.m.poblacion - a.m.poblacion)
       .slice(0, 40).map((x) => x.m);
-  }, [catalogo, q]);
-  const elegirDeLista = (m: MunicipioGeo) => {
-    if (!elegidos.some((x) => x.cvegeo === m.cvegeo)) encuadrarAlLlegar.current.add(m.cvegeo);
+  }, [cat, q]);
+  // Al elegirlo de la lista, el mapa va hacia él (con clic en el mapa no:
+  // ahí ya se está viendo).
+  const elegirDeLista = (m: MunicipioCat) => {
+    if (!elegidos.some((x) => x.cvegeo === m.cvegeo)) { setEncuadre(ampliar(m.caja, 0.05)); setEncuadrar((n) => n + 1); }
     toggleMunicipio(m);
   };
   const delProducto = vendedores.filter((v) => (v.estado !== 'Baja' && v.productoId === productoId) || inicial?.vendedorIds.includes(v.id));
@@ -256,7 +245,7 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
     : cuadrosCargando > 0 ? 'Cargando municipios de alrededor…'
       : vista && vista.zoom < ZOOM_MUNICIPIOS ? 'Acércate para elegir más municipios con un clic' : undefined;
   const elegidosIds = useMemo(() => elegidos.map((m) => m.cvegeo), [elegidos]);
-  const contornosMapa = useMemo(() => elegidos.filter((m) => contornos[m.cvegeo]).map((m) => ({ id: m.cvegeo, anillos: contornos[m.cvegeo] })), [elegidos, contornos]);
+  const contornosMapa = useMemo(() => elegidos.filter((m) => alrededor[m.cvegeo]).map((m) => ({ id: m.cvegeo, anillos: alrededor[m.cvegeo].anillos })), [elegidos, alrededor]);
 
   return (
     <div className="screen">
@@ -392,7 +381,7 @@ function FormularioTerritorio({ inicial }: { inicial?: TerritorioDetalle }) {
         <div style={{ position: 'sticky', top: 12 }}>
           <MapaTerritorio
             contornos={contornosMapa} recorte={recorte} dibujando={dibujando} onRecorte={setRecorte}
-            encuadrarToken={encuadrar} alto="calc(100vh - 150px)"
+            encuadrarToken={encuadrar} encuadre={encuadre} alto="calc(100vh - 150px)"
             seleccionables={seleccionables} elegidos={elegidosIds} onElegir={(m) => toggleMunicipio({ cvegeo: m.id, nombre: m.nombre })}
             onVista={setVista} aviso={avisoMapa}
           />
